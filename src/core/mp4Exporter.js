@@ -294,8 +294,8 @@ export async function exportMp4({
 
       const t = startSec + f / fps;
       const timeInfo = beatClock.getTimeInfo(t);
-      const evaluated = evaluateRoutes(engine, preset, routes, t, routeScratch);
       const master = engine.getMaster(t);
+      const evaluated = evaluateRoutes(engine, preset, routes, t, routeScratch, { timeInfo, master });
 
       stage.renderFrame(
         t,

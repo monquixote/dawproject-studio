@@ -89,4 +89,56 @@ test('multi-source scalar combining + v1 to v2 patch normalizeRoutes compatibili
   assert.equal(upgraded.kick[0].gate, 0.1);
   assert.equal(upgraded.leadNotes.length, 1);
   assert.equal(upgraded.leadNotes[0].source, 'track:d_lead:notes');
+  assert.equal(upgraded.leadNotes[0].motion, 'alive');
+});
+
+test('MIDI note motion modes modulate held notes and step arp chords deterministically', () => {
+  const heldNotes = [
+    { key: 60, vel: 0.9, t: 0, dur: 8 },
+    { key: 64, vel: 0.9, t: 0, dur: 8 },
+    { key: 67, vel: 0.9, t: 0, dur: 8 },
+  ];
+  const fakeBundle = {
+    fps: 60,
+    duration: 8,
+    project: { bpm: 120 },
+    catalog: [{ id: 'held:notes', kind: 'notes', label: 'Held Pad' }],
+    data: {
+      pulses: {},
+      notes: { 'held:notes': heldNotes },
+      curves: {},
+      streams: {},
+      waves: {},
+      clipRanges: {},
+    },
+    master: null,
+  };
+  const engine = new SignalEngine(fakeBundle);
+  const preset = {
+    id: 'test-notes',
+    inputs: [{ id: 'leadNotes', label: 'Notes', kind: 'notes' }],
+  };
+  const scratch = createRouteScratch(preset);
+
+  // 'flat' keeps raw held env at 1.0
+  const flatRoutes = { leadNotes: [{ source: 'held:notes', color: '#00f5ff', boost: 1, motion: 'flat' }] };
+  const flatOut = evaluateRoutes(engine, preset, flatRoutes, 1.0, scratch);
+  assert.ok(flatOut.notes.leadNotes.every((n) => n.env === 1));
+
+  // 'alive' modulates held notes over time (not flat 1.0)
+  const aliveRoutes = { leadNotes: [{ source: 'held:notes', color: '#00f5ff', boost: 1, motion: 'alive' }] };
+  const alive1 = evaluateRoutes(engine, preset, aliveRoutes, 1.0, scratch).notes.leadNotes.map((n) => n.env);
+  const alive2 = evaluateRoutes(engine, preset, aliveRoutes, 1.25, scratch).notes.leadNotes.map((n) => n.env);
+  assert.ok(alive1.some((e) => e < 0.99), 'alive mode should breathe below 1.0 during long holds');
+  assert.ok(alive1.some((e, i) => Math.abs(e - alive2[i]) > 0.05), 'alive mode should vary across beat phase');
+
+  // 'arp-16' steps up-down through held chord on consecutive 16th notes (0.125s at 120 BPM)
+  const arpRoutes = { leadNotes: [{ source: 'held:notes', color: '#ff2a5f', boost: 1, motion: 'arp-16' }] };
+  const step0 = evaluateRoutes(engine, preset, arpRoutes, 0.01, scratch).notes.leadNotes.map((n) => ({ k: n.key, e: n.env }));
+  const step1 = evaluateRoutes(engine, preset, arpRoutes, 0.135, scratch).notes.leadNotes.map((n) => ({ k: n.key, e: n.env }));
+  const active0 = step0.find((n) => n.e > 0.5);
+  const active1 = step1.find((n) => n.e > 0.5);
+  assert.ok(active0 && active1, 'arp-16 should highlight one active note per step');
+  assert.notEqual(active0.k, active1.k, 'arp-16 should advance to a different chord note on the next 16th');
+  assert.ok(step0.filter((n) => n.e < 0.2).length === 2, 'inactive held chord notes should keep soft ghost glow');
 });

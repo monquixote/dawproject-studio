@@ -18,6 +18,15 @@ export const ROUTE_PALETTE = [
   '#ff8822',
 ];
 
+export const NOTE_MOTION_MODES = [
+  { id: 'alive', label: 'Alive (Auto Breath)' },
+  { id: 'arp-16', label: 'Arp 1/16 (Step Hold)' },
+  { id: 'arp-8', label: 'Arp 1/8 (Step Hold)' },
+  { id: 'pulse-4', label: 'Beat Pump (1/4)' },
+  { id: 'pluck', label: 'Pluck Decay' },
+  { id: 'flat', label: 'Raw Hold' },
+];
+
 export function nextRouteColor(index, fallbackHex = null) {
   if (fallbackHex && /^#[0-9a-fA-F]{6}$/.test(fallbackHex)) return fallbackHex;
   return ROUTE_PALETTE[index % ROUTE_PALETTE.length];
@@ -29,6 +38,7 @@ export function createDefaultRoute(kind, source = '', colorIndex = 0, defaults =
       source,
       color: nextRouteColor(colorIndex, defaults.color),
       boost: defaults.boost ?? 1.0,
+      motion: defaults.motion || 'alive',
     };
   }
   if (kind === 'waveform') {
@@ -90,6 +100,7 @@ export function createRouteScratch(preset) {
   const waves = {};
   const routeValues = {};
   const noteTemp = [];
+  const notePool = [];
   const wavePool = [];
 
   for (const inp of preset?.inputs || []) {
@@ -105,16 +116,26 @@ export function createRouteScratch(preset) {
     }
   }
 
-  return { values, notes, waves, routeValues, noteTemp, wavePool };
+  return { values, notes, waves, routeValues, noteTemp, notePool, wavePool };
 }
 
 /**
  * Evaluates all multi-source routes at timestamp `t` into `scratch` with zero per-frame allocations
  * (beyond initial one-time slot sizing when new routes are added).
  */
-export function evaluateRoutes(engine, preset, routes, t, scratch) {
+export function evaluateRoutes(engine, preset, routes, t, scratch, context = null) {
   const inputs = preset?.inputs || [];
   let wavePoolIdx = 0;
+  let notePoolIdx = 0;
+
+  const bpm = engine.project?.bpm || 120;
+  const safeT = Math.max(0, t);
+  const beatFloat = context?.timeInfo?.beatFloat ?? (safeT * bpm) / 60;
+  const master = context?.master ?? engine.getMaster(t);
+  const audioEnergy = master
+    ? Math.min(1, (master.low || 0) * 0.4 + (master.mid || 0) * 0.35 + (master.rms || 0) * 0.25)
+    : 0.45;
+  const beatFrac = beatFloat - Math.floor(beatFloat);
 
   for (let i = 0; i < inputs.length; i++) {
     const inp = inputs[i];
@@ -148,21 +169,64 @@ export function evaluateRoutes(engine, preset, routes, t, scratch) {
         const tmp = engine.getActiveNotes(route.source, t, 0.08, scratch.noteTemp);
         const col = route.color || ROUTE_PALETTE[r % ROUTE_PALETTE.length];
         const boost = route.boost ?? 1.0;
-        let maxEnv = 0;
+        const motion = route.motion || 'alive';
+
+        let activeArpIdx = -1;
+        let arpGateEnv = 1;
+        if (motion === 'arp-16' || motion === 'arp-8') {
+          const stepsPerBeat = motion === 'arp-16' ? 4 : 2;
+          const stepPos = Math.max(0, beatFloat * stepsPerBeat);
+          const stepIndex = Math.floor(stepPos);
+          const stepFrac = stepPos - stepIndex;
+          arpGateEnv = 0.18 + 0.82 * Math.exp(-stepFrac * 3.6);
+          if (tmp.length > 1) {
+            tmp.sort((a, b) => a.key - b.key);
+            const cycle = tmp.length > 2 ? tmp.length * 2 - 2 : tmp.length;
+            const pos = stepIndex % cycle;
+            activeArpIdx = pos < tmp.length ? pos : cycle - pos;
+          } else if (tmp.length === 1) {
+            activeArpIdx = 0;
+          }
+        }
+
+        let maxShapedEnv = 0;
         for (let k = 0; k < tmp.length; k++) {
           const n = tmp[k];
-          if (n.env > maxEnv) maxEnv = n.env;
-          dst.push({
-            key: n.key,
-            vel: n.vel,
-            age: n.age,
-            dur: n.dur,
-            env: n.env,
-            color: col,
-            boost,
-          });
+          let shapedEnv = n.env;
+          if (motion === 'arp-16' || motion === 'arp-8') {
+            shapedEnv = k === activeArpIdx ? n.env * arpGateEnv : n.env * 0.14;
+          } else if (motion === 'alive') {
+            const age = Math.max(0, n.age || 0);
+            const attackPop = Math.exp(-age * 6.5);
+            const holdFade = Math.min(1, age / 0.3);
+            const beatWave = 0.5 + 0.5 * Math.sin(beatFloat * Math.PI * 2 - (n.key || 0) * 0.55);
+            const subWave = 0.5 + 0.5 * Math.sin(beatFloat * Math.PI * 4 + (n.key || 0) * 0.8);
+            const sustain = 0.32 + beatWave * 0.28 + subWave * 0.12 + audioEnergy * 0.28;
+            shapedEnv = n.env * Math.max(attackPop, (1 - holdFade) + holdFade * sustain);
+          } else if (motion === 'pulse-4') {
+            shapedEnv = n.env * (0.25 + 0.75 * Math.exp(-beatFrac * 3.2));
+          } else if (motion === 'pluck') {
+            shapedEnv = n.env * Math.exp(-Math.max(0, n.age || 0) * 4.2);
+          }
+          shapedEnv = Math.max(0, Math.min(1, shapedEnv));
+          if (shapedEnv > maxShapedEnv) maxShapedEnv = shapedEnv;
+
+          let outObj = scratch.notePool[notePoolIdx];
+          if (!outObj) {
+            outObj = { key: 0, vel: 0, age: 0, dur: 0, env: 0, color: '', boost: 1 };
+            scratch.notePool[notePoolIdx] = outObj;
+          }
+          notePoolIdx++;
+          outObj.key = n.key;
+          outObj.vel = n.vel;
+          outObj.age = n.age;
+          outObj.dur = n.dur;
+          outObj.env = shapedEnv;
+          outObj.color = col;
+          outObj.boost = boost;
+          dst.push(outObj);
         }
-        rv[r] = Math.min(1, maxEnv * (tmp.length > 0 ? 1 : 0));
+        rv[r] = Math.min(1, maxShapedEnv * (tmp.length > 0 ? 1 : 0));
       }
     } else if (inp.kind === 'waveform') {
       const dst = scratch.waves[inp.id];

@@ -512,11 +512,14 @@ function tick(now) {
   let evaluated = null;
 
   if (appState.engine) {
-    evaluated = evaluateRoutes(appState.engine, appState.preset, appState.routes, t, appState.routeScratch);
+    master = appState.engine.getMaster(t);
+    evaluated = evaluateRoutes(appState.engine, appState.preset, appState.routes, t, appState.routeScratch, {
+      timeInfo,
+      master,
+    });
     values = evaluated.values;
     notes = evaluated.notes;
     wave = evaluated.waves;
-    master = appState.engine.getMaster(t);
   }
 
   stage.renderFrame(t, { engine: appState.engine, values, notes, wave, master, timeInfo }, appState.duration);

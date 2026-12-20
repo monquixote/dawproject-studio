@@ -65,6 +65,7 @@ export function autoMapSignals(bundle, preset) {
           return createDefaultRoute('notes', entry.s.id, idx, {
             color,
             boost: idx === 0 ? 1.15 : 0.9,
+            motion: /\barp|arpegg/i.test(entry.s.label) ? 'arp-16' : 'alive',
           });
         });
         routes[input.id] = list;
@@ -83,6 +84,7 @@ export function autoMapSignals(bundle, preset) {
             createDefaultRoute('notes', chosen.id, 4, {
               color: nextRouteColor(4, chosen.color),
               boost: 0.9,
+              motion: /\barp|arpegg/i.test(chosen.label) ? 'arp-16' : 'alive',
             }),
           ];
         } else {

@@ -130,21 +130,28 @@ export const studioTelemetryPreset = {
     arcR.rotation.z = -Math.PI * 0.22;
     root.add(arcL, arcR);
 
-    // 5) 24-slot MIDI note pillar bridge in the background
+    // 5) 24-slot MIDI note pillar arc centered behind the spectrum ring
     const midiGroup = new THREE.Group();
-    midiGroup.position.set(0, -1.6, -5.8);
+    midiGroup.position.set(0, -0.35, -4.6);
     root.add(midiGroup);
-    const pillarGeo = new THREE.BoxGeometry(0.42, 1.0, 0.42);
+    const pillarGeo = new THREE.BoxGeometry(0.36, 1.0, 0.36);
     const midiPillars = [];
+    const arcRadius = 7.2;
     for (let i = 0; i < 24; i++) {
       const mat = new THREE.MeshStandardMaterial({
         color: '#1b2438',
-        emissive: '#000000',
-        emissiveIntensity: 0,
+        emissive: '#1b2438',
+        emissiveIntensity: 0.08,
         roughness: 0.25,
       });
       const m = new THREE.Mesh(pillarGeo, mat);
-      m.position.set((i - 11.5) * 0.62, 0, 0);
+      const u = i / 23 - 0.5;
+      const arcAngle = u * Math.PI * 0.58;
+      const x = Math.sin(arcAngle) * arcRadius;
+      const z = (arcRadius - Math.cos(arcAngle) * arcRadius) * 0.65;
+      m.position.set(x, 0.21, z);
+      m.rotation.y = -arcAngle;
+      m.scale.set(1, 0.42, 1);
       midiGroup.add(m);
       midiPillars.push({ mesh: m, mat });
     }
@@ -212,26 +219,29 @@ export const studioTelemetryPreset = {
       // Update MIDI note pillars from multi-color leadNotes + chordNotes
       for (let i = 0; i < midiPillars.length; i++) {
         const p = midiPillars[i];
-        p.mesh.scale.y = 0.35;
-        p.mesh.position.y = 0.18;
-        p.mat.emissive.setHex(0x000000);
-        p.mat.emissiveIntensity = 0;
+        p.mesh.scale.set(1, 0.42, 1);
+        p.mesh.position.y = 0.21;
+        p.mat.color.setHex(0x1b2438);
+        p.mat.emissive.setHex(0x1b2438);
+        p.mat.emissiveIntensity = 0.08;
       }
       const applyNotes = (list, fallbackColor, defaultBoost) => {
         if (!list) return;
         for (let i = 0; i < list.length; i++) {
           const n = list[i];
-          const slot = Math.max(0, Math.min(23, n.key - 48));
+          const slot = (((n.key - 48) % 24) + 24) % 24;
           const p = midiPillars[slot];
           const b = n.boost ?? 1.0;
-          const h = 0.8 + n.env * defaultBoost * Math.min(1.4, b);
+          const h = 0.55 + n.env * defaultBoost * Math.min(1.4, b);
           if (h > p.mesh.scale.y) {
             if (n.color) tmpNoteColor.set(n.color);
             else tmpNoteColor.copy(fallbackColor);
-            p.mesh.scale.y = h;
+            const w = 1 + n.env * 0.18;
+            p.mesh.scale.set(w, h, w);
             p.mesh.position.y = h * 0.5;
+            p.mat.color.copy(tmpNoteColor);
             p.mat.emissive.copy(tmpNoteColor);
-            p.mat.emissiveIntensity = Math.min(1.9, 0.75 + n.env * 1.1 * b);
+            p.mat.emissiveIntensity = Math.min(1.75, 0.35 + n.env * 1.25 * b);
           }
         }
       };
@@ -239,7 +249,7 @@ export const studioTelemetryPreset = {
       applyNotes(notes.leadNotes, colA, 4.2);
 
       camera.position.set(
-        Math.sin(t * 0.22) * 2.0 * camEnergy,
+        Math.sin(t * 0.22) * 1.55 * camEnergy,
         3.2 + Math.cos(t * 0.18) * 0.6 * camEnergy,
         13.5 - kick * 0.35 * camEnergy
       );

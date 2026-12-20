@@ -7,7 +7,7 @@
  */
 
 import { isWebCodecsSupported } from '../core/mp4Exporter.js';
-import { createDefaultRoute, nextRouteColor } from '../core/routeEvaluator.js';
+import { NOTE_MOTION_MODES, createDefaultRoute, nextRouteColor } from '../core/routeEvaluator.js';
 
 const KIND_GROUPS = [
   ['Master', (s) => s.groupName === 'Master'],
@@ -304,6 +304,29 @@ export function createInspector({
             onPatchChange(currentRoutes);
           });
           row.appendChild(slWrap);
+          if (input.kind === 'notes') {
+            const motionRow = document.createElement('label');
+            motionRow.className = 'route-motion-row';
+            const motionLbl = document.createElement('span');
+            motionLbl.textContent = 'Motion';
+            const motionSel = document.createElement('select');
+            motionSel.className = 'route-motion-select';
+            motionSel.setAttribute('aria-label', `Motion mode for route ${rIdx + 1} of ${input.label}`);
+            const curMotion = route.motion || 'alive';
+            for (const mode of NOTE_MOTION_MODES) {
+              const opt = document.createElement('option');
+              opt.value = mode.id;
+              opt.textContent = mode.label;
+              if (mode.id === curMotion) opt.selected = true;
+              motionSel.appendChild(opt);
+            }
+            motionSel.addEventListener('change', () => {
+              route.motion = motionSel.value;
+              onPatchChange(currentRoutes);
+            });
+            motionRow.append(motionLbl, motionSel);
+            row.appendChild(motionRow);
+          }
         } else {
           // Per-wire scalar shaper inside native <details> (NO headings inside <summary>!)
           const details = document.createElement('details');

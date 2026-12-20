@@ -400,14 +400,14 @@ export const neonStagePreset = {
           const k = targets[j];
           const op = (0.48 * n.env + modCurve * 0.14) * boost;
           if (op > k.beamMat.uniforms.uOpacity.value) {
-            k.mesh.position.y = k.baseY - 0.1;
+            k.mesh.position.y = k.baseY - 0.12 * n.env;
             k.mat.emissive.copy(tmpNoteColor);
             k.mat.emissiveIntensity = Math.min(2.2, 1.55 * n.env * boost);
             k.beam.visible = true;
             k.beamMat.uniforms.uTime.value = t;
             k.beamMat.uniforms.uColor.value.copy(tmpNoteColor);
             k.beamMat.uniforms.uOpacity.value = Math.min(0.82, op);
-            const h = 0.55 + n.env * 0.65 * Math.min(1.3, boost) + modCurve * 0.25;
+            const h = 0.38 + n.env * 0.82 * Math.min(1.3, boost) + modCurve * 0.22;
             k.beam.scale.set(0.68 + n.env * 0.36, h, 0.68 + n.env * 0.36);
             k.beam.position.y = h * 3.7;
           }
