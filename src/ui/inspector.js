@@ -7,6 +7,7 @@
  */
 
 import { isWebCodecsSupported } from '../core/mp4Exporter.js';
+import { createDefaultRoute, nextRouteColor } from '../core/routeEvaluator.js';
 
 const KIND_GROUPS = [
   ['Master', (s) => s.groupName === 'Master'],
@@ -61,12 +62,11 @@ export function createInspector({
   };
 
   let activeTab = 'scene';
-  let patchMeters = {}; // inputId -> fillEl
+  let patchMeters = {}; // inputId -> { combinedEl, routes: Array<fillEl> }
   let signalMeters = []; // { id, kind, fillEl, valEl }
   let currentBundle = null;
   let currentPreset = presets[0];
-  let currentWires = {};
-  let currentBindings = {};
+  let currentRoutes = {};
   let signalFilter = 'all';
 
   function switchTab(name) {
@@ -155,12 +155,32 @@ export function createInspector({
     el.appendChild(lookWrap);
   }
 
-  // ---- PATCHBAY TAB ----
-  function renderPatchbayTab({ bundle, preset, wires, bindings }) {
+  // ---- PATCHBAY TAB (Multi-source routing + per-route color/boost/shaper) ----
+  function populateSignalOptions(select, catalog, inputKind, selectedId) {
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = '— Unassigned —';
+    select.appendChild(noneOpt);
+
+    const groups = groupSignalsForSelect(catalog, inputKind);
+    for (const g of groups) {
+      const og = document.createElement('optgroup');
+      og.label = g.label;
+      for (const s of g.items) {
+        const opt = document.createElement('option');
+        opt.value = s.id;
+        opt.textContent = s.label;
+        if (s.id === selectedId) opt.selected = true;
+        og.appendChild(opt);
+      }
+      select.appendChild(og);
+    }
+  }
+
+  function renderPatchbayTab({ bundle, preset, routes }) {
     currentBundle = bundle;
     currentPreset = preset;
-    currentWires = wires;
-    currentBindings = bindings;
+    currentRoutes = routes || {};
     patchMeters = {};
 
     const el = panels.patchbay;
@@ -173,7 +193,7 @@ export function createInspector({
 
     const intro = document.createElement('p');
     intro.className = 'muted-note';
-    intro.innerHTML = `Wiring <strong>${preset.name}</strong> inputs from <strong>${bundle.catalog.length}</strong> discovered signals.`;
+    intro.innerHTML = `Route <strong>one or more</strong> signals to each <strong>${preset.name}</strong> target. Stack multiple colored MIDI tracks on keyboards or combine drum/audio sources.`;
     el.appendChild(intro);
 
     for (const input of preset.inputs) {
@@ -191,119 +211,174 @@ export function createInspector({
       header.append(label, badge);
       card.appendChild(header);
 
-      // Grouped <select>
-      const select = document.createElement('select');
-      select.setAttribute('aria-label', `Signal for ${input.label}`);
-      const noneOpt = document.createElement('option');
-      noneOpt.value = '';
-      noneOpt.textContent = '— Unassigned —';
-      select.appendChild(noneOpt);
-
-      const groups = groupSignalsForSelect(bundle.catalog, input.kind);
-      const currentSource = bindings[input.id] || '';
-      for (const g of groups) {
-        const og = document.createElement('optgroup');
-        og.label = g.label;
-        for (const s of g.items) {
-          const opt = document.createElement('option');
-          opt.value = s.id;
-          opt.textContent = s.label;
-          if (s.id === currentSource) opt.selected = true;
-          og.appendChild(opt);
-        }
-        select.appendChild(og);
-      }
-      select.addEventListener('change', () => {
-        const nextId = select.value;
-        bindings[input.id] = nextId;
-        if (input.kind === 'scalar') {
-          wires[input.id] = {
-            ...(wires[input.id] || { gate: 0, gateSoftness: 0.08, curve: 1, gain: 1, invert: false, min: 0, max: 1 }),
-            source: nextId,
-          };
-        }
-        onPatchChange(wires, bindings);
-      });
-      card.appendChild(select);
-
-      // Live meter bar (scalar/notes)
+      // Combined output meter bar for scalar/notes inputs
+      let combinedEl = null;
       if (input.kind !== 'waveform') {
         const meterTrack = document.createElement('div');
-        meterTrack.className = 'meter-track';
-        const meterFill = document.createElement('div');
-        meterFill.className = 'meter-fill';
-        meterTrack.appendChild(meterFill);
+        meterTrack.className = 'meter-track combined';
+        combinedEl = document.createElement('div');
+        combinedEl.className = 'meter-fill';
+        meterTrack.appendChild(combinedEl);
         card.appendChild(meterTrack);
-        patchMeters[input.id] = meterFill;
       }
 
-      // Per-wire shaper inside native <details> (NO headings inside <summary>!)
-      if (input.kind === 'scalar') {
-        const w = wires[input.id] || { gate: 0, gateSoftness: 0.08, curve: 1, gain: 1, invert: false };
-        const details = document.createElement('details');
-        details.className = 'shaper-details';
-        const summary = document.createElement('summary');
-        summary.textContent = 'Shape wire (gate, curve, gain)';
-        details.appendChild(summary);
+      const routeList = currentRoutes[input.id] || [];
+      currentRoutes[input.id] = routeList;
+      const routeMeterEls = [];
 
-        const body = document.createElement('div');
-        body.className = 'shaper-body';
-        body.innerHTML = `
-          <label class="slider-field compact">
-            <div class="slider-head"><span>Gate</span><span class="mono" data-v="gate">${Number(w.gate ?? 0).toFixed(2)}</span></div>
-            <input type="range" min="0" max="0.8" step="0.01" data-k="gate" value="${w.gate ?? 0}" />
-          </label>
-          <label class="slider-field compact">
-            <div class="slider-head"><span>Softness</span><span class="mono" data-v="gateSoftness">${Number(w.gateSoftness ?? 0.08).toFixed(2)}</span></div>
-            <input type="range" min="0.01" max="0.4" step="0.01" data-k="gateSoftness" value="${w.gateSoftness ?? 0.08}" />
-          </label>
-          <label class="slider-field compact">
-            <div class="slider-head"><span>Curve</span><span class="mono" data-v="curve">${Number(w.curve ?? 1).toFixed(2)}</span></div>
-            <input type="range" min="0.25" max="3" step="0.05" data-k="curve" value="${w.curve ?? 1}" />
-          </label>
-          <label class="slider-field compact">
-            <div class="slider-head"><span>Gain</span><span class="mono" data-v="gain">${Number(w.gain ?? 1).toFixed(2)}</span></div>
-            <input type="range" min="0" max="3" step="0.05" data-k="gain" value="${w.gain ?? 1}" />
-          </label>
-          <div class="shaper-row">
-            <label class="check-field"><input type="checkbox" data-k="invert" ${w.invert ? 'checked' : ''} /><span>Invert</span></label>
-            <button type="button" class="btn btn-sm" data-reset>Reset</button>
-          </div>
-        `;
+      const listWrap = document.createElement('div');
+      listWrap.className = 'route-list';
 
-        for (const slider of body.querySelectorAll('input[type="range"]')) {
-          const k = slider.dataset.k;
-          const vEl = body.querySelector(`[data-v="${k}"]`);
-          slider.addEventListener('input', () => {
-            const val = Number.parseFloat(slider.value);
-            vEl.textContent = val.toFixed(2);
-            wires[input.id] = { ...(wires[input.id] || { source: bindings[input.id] || '' }), [k]: val };
-            onPatchChange(wires, bindings);
+      routeList.forEach((route, rIdx) => {
+        const row = document.createElement('div');
+        row.className = 'route-item';
+
+        const topRow = document.createElement('div');
+        topRow.className = 'route-top-row';
+
+        if (input.kind === 'notes' || input.kind === 'waveform') {
+          const colorInp = document.createElement('input');
+          colorInp.type = 'color';
+          colorInp.className = 'route-color';
+          colorInp.value = route.color || nextRouteColor(rIdx);
+          colorInp.title = 'Route color';
+          colorInp.setAttribute('aria-label', `Color for route ${rIdx + 1} of ${input.label}`);
+          colorInp.addEventListener('input', () => {
+            route.color = colorInp.value;
+            onPatchChange(currentRoutes);
           });
+          topRow.appendChild(colorInp);
         }
-        const inv = body.querySelector('input[data-k="invert"]');
-        inv.addEventListener('change', () => {
-          wires[input.id] = { ...(wires[input.id] || { source: bindings[input.id] || '' }), invert: inv.checked };
-          onPatchChange(wires, bindings);
-        });
-        body.querySelector('[data-reset]').addEventListener('click', () => {
-          wires[input.id] = {
-            source: bindings[input.id] || '',
-            gate: 0,
-            gateSoftness: 0.08,
-            curve: 1,
-            gain: 1,
-            invert: false,
-            min: 0,
-            max: 1,
-          };
-          onPatchChange(wires, bindings);
-          renderPatchbayTab({ bundle, preset, wires, bindings });
-        });
-        details.appendChild(body);
-        card.appendChild(details);
-      }
 
+        const select = document.createElement('select');
+        select.setAttribute('aria-label', `Signal ${rIdx + 1} for ${input.label}`);
+        populateSignalOptions(select, bundle.catalog, input.kind, route.source || '');
+        select.addEventListener('change', () => {
+          route.source = select.value;
+          onPatchChange(currentRoutes);
+        });
+        topRow.appendChild(select);
+
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'btn btn-icon btn-sm';
+        rmBtn.textContent = '✕';
+        rmBtn.title = 'Remove route';
+        rmBtn.setAttribute('aria-label', `Remove route ${rIdx + 1} from ${input.label}`);
+        rmBtn.addEventListener('click', () => {
+          routeList.splice(rIdx, 1);
+          onPatchChange(currentRoutes);
+          renderPatchbayTab({ bundle, preset, routes: currentRoutes });
+        });
+        topRow.appendChild(rmBtn);
+        row.appendChild(topRow);
+
+        // Per-route live meter bar
+        const rTrack = document.createElement('div');
+        rTrack.className = 'meter-track thin';
+        const rFill = document.createElement('div');
+        rFill.className = 'meter-fill';
+        if (route.color) {
+          rFill.style.background = route.color;
+        }
+        rTrack.appendChild(rFill);
+        row.appendChild(rTrack);
+        routeMeterEls.push(rFill);
+
+        if (input.kind === 'notes' || input.kind === 'waveform') {
+          const levelKey = input.kind === 'notes' ? 'boost' : 'gain';
+          const levelLabel = input.kind === 'notes' ? 'Intensity' : 'Gain';
+          const curVal = route[levelKey] ?? 1.0;
+          const slWrap = document.createElement('label');
+          slWrap.className = 'slider-field compact route-inline-slider';
+          slWrap.innerHTML = `
+            <div class="slider-head"><span>${levelLabel}</span><span class="mono">${Number(curVal).toFixed(2)}</span></div>
+            <input type="range" min="0.2" max="2.0" step="0.05" value="${curVal}" />
+          `;
+          const valSpan = slWrap.querySelector('.mono');
+          const rangeInp = slWrap.querySelector('input[type="range"]');
+          rangeInp.addEventListener('input', () => {
+            const v = Number.parseFloat(rangeInp.value);
+            valSpan.textContent = v.toFixed(2);
+            route[levelKey] = v;
+            onPatchChange(currentRoutes);
+          });
+          row.appendChild(slWrap);
+        } else {
+          // Per-wire scalar shaper inside native <details> (NO headings inside <summary>!)
+          const details = document.createElement('details');
+          details.className = 'shaper-details';
+          const summary = document.createElement('summary');
+          summary.textContent = 'Shape wire (gate, curve, gain)';
+          details.appendChild(summary);
+
+          const body = document.createElement('div');
+          body.className = 'shaper-body';
+          body.innerHTML = `
+            <label class="slider-field compact">
+              <div class="slider-head"><span>Gate</span><span class="mono" data-v="gate">${Number(route.gate ?? 0).toFixed(2)}</span></div>
+              <input type="range" min="0" max="0.8" step="0.01" data-k="gate" value="${route.gate ?? 0}" />
+            </label>
+            <label class="slider-field compact">
+              <div class="slider-head"><span>Softness</span><span class="mono" data-v="gateSoftness">${Number(route.gateSoftness ?? 0.08).toFixed(2)}</span></div>
+              <input type="range" min="0.01" max="0.4" step="0.01" data-k="gateSoftness" value="${route.gateSoftness ?? 0.08}" />
+            </label>
+            <label class="slider-field compact">
+              <div class="slider-head"><span>Curve</span><span class="mono" data-v="curve">${Number(route.curve ?? 1).toFixed(2)}</span></div>
+              <input type="range" min="0.25" max="3" step="0.05" data-k="curve" value="${route.curve ?? 1}" />
+            </label>
+            <label class="slider-field compact">
+              <div class="slider-head"><span>Gain</span><span class="mono" data-v="gain">${Number(route.gain ?? 1).toFixed(2)}</span></div>
+              <input type="range" min="0" max="3" step="0.05" data-k="gain" value="${route.gain ?? 1}" />
+            </label>
+            <div class="shaper-row">
+              <label class="check-field"><input type="checkbox" data-k="invert" ${route.invert ? 'checked' : ''} /><span>Invert</span></label>
+              <button type="button" class="btn btn-sm" data-reset>Reset</button>
+            </div>
+          `;
+
+          for (const slider of body.querySelectorAll('input[type="range"]')) {
+            const k = slider.dataset.k;
+            const vEl = body.querySelector(`[data-v="${k}"]`);
+            slider.addEventListener('input', () => {
+              const val = Number.parseFloat(slider.value);
+              vEl.textContent = val.toFixed(2);
+              route[k] = val;
+              onPatchChange(currentRoutes);
+            });
+          }
+          const inv = body.querySelector('input[data-k="invert"]');
+          inv.addEventListener('change', () => {
+            route.invert = inv.checked;
+            onPatchChange(currentRoutes);
+          });
+          body.querySelector('[data-reset]').addEventListener('click', () => {
+            Object.assign(route, createDefaultRoute('scalar', route.source || '', 0));
+            onPatchChange(currentRoutes);
+            renderPatchbayTab({ bundle, preset, routes: currentRoutes });
+          });
+          details.appendChild(body);
+          row.appendChild(details);
+        }
+
+        listWrap.appendChild(row);
+      });
+
+      card.appendChild(listWrap);
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'btn btn-sm btn-add-route';
+      addBtn.textContent = '+ Add Source';
+      addBtn.addEventListener('click', () => {
+        const nextRoute = createDefaultRoute(input.kind, '', routeList.length);
+        routeList.push(nextRoute);
+        onPatchChange(currentRoutes);
+        renderPatchbayTab({ bundle, preset, routes: currentRoutes });
+      });
+      card.appendChild(addBtn);
+
+      patchMeters[input.id] = { combinedEl, routeEls: routeMeterEls };
       el.appendChild(card);
     }
   }
@@ -387,15 +462,17 @@ export function createInspector({
         routeSel.addEventListener('change', () => {
           const targetId = routeSel.value;
           if (!targetId) return;
-          currentBindings[targetId] = s.id;
-          if (s.kind !== 'notes' && s.kind !== 'waveform') {
-            currentWires[targetId] = {
-              ...(currentWires[targetId] || { gate: 0, gateSoftness: 0.08, curve: 1, gain: 1, invert: false, min: 0, max: 1 }),
-              source: s.id,
-            };
+          const targetInp = (currentPreset?.inputs || []).find((inp) => inp.id === targetId);
+          if (!targetInp) return;
+          const list = currentRoutes[targetId] || [];
+          currentRoutes[targetId] = list;
+          // Append cleanly (avoiding exact duplicate) with next neon palette / DAW track color!
+          if (!list.some((r) => r.source === s.id)) {
+            const color = nextRouteColor(list.length, s.color);
+            list.push(createDefaultRoute(targetInp.kind, s.id, list.length, { color }));
+            onPatchChange(currentRoutes);
+            renderPatchbayTab({ bundle: currentBundle, preset: currentPreset, routes: currentRoutes });
           }
-          onPatchChange(currentWires, currentBindings);
-          renderPatchbayTab({ bundle: currentBundle, preset: currentPreset, wires: currentWires, bindings: currentBindings });
           routeSel.value = '';
         });
         row.appendChild(routeSel);
@@ -500,14 +577,22 @@ export function createInspector({
 
   renderExportTab();
 
-  function updateMeters(t, engine, values, notes) {
+  function updateMeters(t, engine, evaluated) {
     if (!engine || drawer.classList.contains('is-collapsed')) return;
     if (activeTab === 'patchbay') {
-      for (const [inputId, fillEl] of Object.entries(patchMeters)) {
-        let v = 0;
-        if (inputId in values) v = values[inputId];
-        else if (inputId in notes) v = Math.min(1, notes[inputId].length * 0.35);
-        fillEl.style.transform = `scaleX(${Math.max(0, Math.min(1, v)).toFixed(3)})`;
+      const { values = {}, notes = {}, routeValues = {} } = evaluated || {};
+      for (const [inputId, entry] of Object.entries(patchMeters)) {
+        if (entry.combinedEl) {
+          let v = 0;
+          if (inputId in values) v = values[inputId];
+          else if (inputId in notes) v = Math.min(1, notes[inputId].length * 0.3);
+          entry.combinedEl.style.transform = `scaleX(${Math.max(0, Math.min(1, v)).toFixed(3)})`;
+        }
+        const rv = routeValues[inputId] || [];
+        for (let i = 0; i < entry.routeEls.length; i++) {
+          const val = Math.max(0, Math.min(1, rv[i] ?? 0));
+          entry.routeEls[i].style.transform = `scaleX(${val.toFixed(3)})`;
+        }
       }
     } else if (activeTab === 'signals') {
       for (let i = 0; i < signalMeters.length; i++) {

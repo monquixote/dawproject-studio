@@ -6,6 +6,7 @@
 
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 import { formatTime } from '@monquixote/music-viz';
+import { createRouteScratch, evaluateRoutes } from './routeEvaluator.js';
 
 const H264_CANDIDATES = [
   'avc1.64002a', // High Profile Level 4.2 (1080p60)
@@ -208,7 +209,7 @@ export async function exportMp4({
   engine,
   beatClock,
   preset,
-  bindings,
+  routes,
   audioBlob,
   duration,
   width = 1920,
@@ -280,8 +281,7 @@ export async function exportMp4({
   const hudMeta = stage.getHudMeta();
   const theme = stage.getTheme();
 
-  const noteScratchMap = {};
-  const waveScratchMap = {};
+  const routeScratch = createRouteScratch(preset);
   const startWall = performance.now();
 
   stage.setExportSize(width, height);
@@ -294,24 +294,14 @@ export async function exportMp4({
 
       const t = startSec + f / fps;
       const timeInfo = beatClock.getTimeInfo(t);
-      const values = engine.samplePatch(t);
+      const evaluated = evaluateRoutes(engine, preset, routes, t, routeScratch);
       const master = engine.getMaster(t);
 
-      for (let i = 0; i < preset.inputs.length; i++) {
-        const inp = preset.inputs[i];
-        const boundId = bindings[inp.id];
-        if (inp.kind === 'notes') {
-          if (!noteScratchMap[inp.id]) noteScratchMap[inp.id] = [];
-          if (boundId) engine.getActiveNotes(boundId, t, 0.08, noteScratchMap[inp.id]);
-          else noteScratchMap[inp.id].length = 0;
-        } else if (inp.kind === 'waveform') {
-          if (!waveScratchMap[inp.id]) waveScratchMap[inp.id] = new Float32Array(32);
-          if (boundId) engine.getWave(boundId, t, waveScratchMap[inp.id]);
-          else waveScratchMap[inp.id].fill(0);
-        }
-      }
-
-      stage.renderFrame(t, { engine, values, notes: noteScratchMap, wave: waveScratchMap, master, timeInfo }, duration);
+      stage.renderFrame(
+        t,
+        { engine, values: evaluated.values, notes: evaluated.notes, wave: evaluated.waves, master, timeInfo },
+        duration
+      );
       compCtx.drawImage(glCanvas, 0, 0, width, height);
       drawHudOnCanvas(compCtx, width, height, { t, duration, timeInfo, master, hudMeta, theme });
 

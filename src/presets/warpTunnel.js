@@ -44,6 +44,8 @@ export const warpTunnelPreset = {
 
     const colA = new THREE.Color(theme.accent);
     const colB = new THREE.Color(theme.accent2);
+    const tmpTintA = new THREE.Color();
+    const tmpTintB = new THREE.Color();
 
     const hemi = new THREE.HemisphereLight('#aaddff', '#16092e', 0.5);
     const light = new THREE.PointLight('#ffffff', 25, 90, 1.5);
@@ -67,9 +69,9 @@ export const warpTunnelPreset = {
         depthWrite: false,
       });
       const innerMat = new THREE.MeshBasicMaterial({
-        color: '#ffffff',
+        color: i % 2 === 0 ? colB.clone().lerp(colA, 0.5) : colA.clone().lerp(colB, 0.5),
         transparent: true,
-        opacity: 0.4,
+        opacity: 0.24,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
@@ -188,58 +190,82 @@ export const warpTunnelPreset = {
       const driveL = values.driveL || 0;
       const driveR = values.driveR || 0;
       const modCurve = values.modCurve || 0;
-      const leadActive = (notes.leadNotes || []).length > 0 ? 1 : 0;
-      const chordActive = (notes.chordNotes || []).length > 0 ? 1 : 0;
+      const leadList = notes.leadNotes || [];
+      const chordList = notes.chordNotes || [];
+      let leadEnv = 0;
+      let chordEnv = 0;
+      for (let i = 0; i < leadList.length; i++) leadEnv = Math.max(leadEnv, leadList[i].env || 0);
+      for (let i = 0; i < chordList.length; i++) chordEnv = Math.max(chordEnv, chordList[i].env || 0);
       const camEnergy = curTheme?.cameraEnergy ?? 1.0;
 
-      const scrollZ = t * (16 + bass * 4.5);
+      // Calm, strictly monotonic cruise speed -> ZERO teleporting or strobing!
+      const scrollZ = t * 9.0;
+      const scaleBreath = 1 + bass * 0.08 + kick * 0.06;
       for (let i = 0; i < portals.length; i++) {
         const p = portals[i];
         const z = (((p.z0 + scrollZ) % totalSpan) + totalSpan) % totalSpan - totalSpan + 10;
         p.group.position.z = z;
         p.group.rotation.z =
-          (t * 0.35 + modCurve * 1.4) * (p.idx % 2 === 0 ? 1 : -1) + p.idx * 0.25;
-        p.group.scale.setScalar(1 + kick * 0.14);
+          (t * 0.16 + modCurve * 0.6) * (p.idx % 2 === 0 ? 1 : -1) + p.idx * 0.25;
+        p.group.scale.setScalar(scaleBreath);
         const prox = Math.max(0, 1 - Math.abs(z) / totalSpan);
-        p.mat.opacity = 0.22 + prox * 0.65 + kick * 0.22;
-        p.innerMat.opacity = 0.12 + prox * 0.4 + leadActive * 0.32;
+        p.mat.opacity = 0.25 + prox * 0.45 + kick * 0.12;
+        p.innerMat.opacity = Math.min(0.28, 0.08 + prox * 0.14 + leadEnv * 0.12);
       }
 
-      cMatA.emissiveIntensity = 0.55 + snare * 1.2 + chordActive * 0.65;
-      cMatB.emissiveIntensity = 0.55 + snare * 1.2 + leadActive * 0.65;
+      // Gently tint orbiting crystals with active MIDI route colors (zero harsh flashing)
+      if (chordList.length > 0 && chordList[0].color) {
+        tmpTintA.set(chordList[0].color);
+        cMatA.color.copy(colA).lerp(tmpTintA, 0.45);
+        cMatA.emissive.copy(cMatA.color);
+      } else {
+        cMatA.color.copy(colA);
+        cMatA.emissive.copy(colA);
+      }
+      if (leadList.length > 0 && leadList[0].color) {
+        tmpTintB.set(leadList[0].color);
+        cMatB.color.copy(colB).lerp(tmpTintB, 0.45);
+        cMatB.emissive.copy(cMatB.color);
+      } else {
+        cMatB.color.copy(colB);
+        cMatB.emissive.copy(colB);
+      }
+      cMatA.emissiveIntensity = 0.55 + snare * 0.4 + chordEnv * 0.35;
+      cMatB.emissiveIntensity = 0.55 + snare * 0.4 + leadEnv * 0.35;
+
       for (let i = 0; i < crystals.length; i++) {
         const cr = crystals[i];
         const z = (((cr.z0 + scrollZ * 0.85) % totalSpan) + totalSpan) % totalSpan - totalSpan + 10;
-        const a = cr.ang + t * 0.35 + modCurve * 0.8;
+        const a = cr.ang + t * 0.2 + modCurve * 0.5;
         cr.mesh.position.set(Math.cos(a) * cr.rad, Math.sin(a) * cr.rad, z);
-        cr.mesh.rotation.set(t * 0.8 + cr.idx, t * 1.1, 0);
+        cr.mesh.rotation.set(t * 0.45 + cr.idx, t * 0.65, 0);
       }
 
-      shock.scale.setScalar(1 + (1 - kick) * 4.2);
-      shockMat.opacity = kick * 0.72;
+      shock.scale.setScalar(1.6 + (1 - kick) * 0.85);
+      shockMat.opacity = kick * 0.34;
 
       const updateStreak = (st, drive) => {
         for (let i = 0; i < st.seeds.length; i++) {
           const sd = st.seeds[i];
-          const z = (((sd.z0 + scrollZ * 1.45) % totalSpan) + totalSpan) % totalSpan - totalSpan + 10;
+          const z = (((sd.z0 + scrollZ * 1.25) % totalSpan) + totalSpan) % totalSpan - totalSpan + 10;
           st.pos[i * 3] = sd.x;
           st.pos[i * 3 + 1] = sd.y;
           st.pos[i * 3 + 2] = z;
         }
         st.geo.attributes.position.needsUpdate = true;
-        st.mat.opacity = 0.28 + drive * 0.7;
-        st.mat.size = 0.26 + drive * 0.4;
+        st.mat.opacity = 0.32 + drive * 0.45;
+        st.mat.size = 0.42 + drive * 0.26;
       };
       updateStreak(streakL, driveL);
       updateStreak(streakR, driveR);
 
       camera.position.set(
-        Math.sin(t * 0.45) * 1.1 * camEnergy,
-        Math.cos(t * 0.35) * 0.8 * camEnergy,
-        12 - kick * 0.9 * camEnergy
+        Math.sin(t * 0.28) * 0.9 * camEnergy,
+        Math.cos(t * 0.22) * 0.6 * camEnergy,
+        12 - kick * 0.35 * camEnergy
       );
-      camera.lookAt(Math.sin(t * 0.25) * 0.6, Math.cos(t * 0.22) * 0.4, -28);
-      camera.rotation.z = (Math.sin(t * 0.3) * 0.12 + modCurve * 0.25) * camEnergy;
+      camera.lookAt(Math.sin(t * 0.2) * 0.45, Math.cos(t * 0.18) * 0.32, -28);
+      camera.rotation.z = (Math.sin(t * 0.2) * 0.08 + modCurve * 0.16) * camEnergy;
     }
 
     function dispose() {

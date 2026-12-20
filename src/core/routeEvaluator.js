@@ -1,0 +1,202 @@
+/**
+ * Zero-allocation multi-source route evaluator and v1->v2 patch normalizer.
+ *
+ * Route formats by input `kind`:
+ * - `scalar`:   { source, gate, gateSoftness, curve, gain, invert, min, max }
+ * - `notes`:    { source, color, boost }
+ * - `waveform`: { source, color, gain }
+ */
+
+import { shapeScalar } from '@monquixote/music-viz/signals';
+
+export const ROUTE_PALETTE = [
+  '#00f5ff',
+  '#ff2a5f',
+  '#ffd54f',
+  '#38f9d7',
+  '#c060ff',
+  '#ff8822',
+];
+
+export function nextRouteColor(index, fallbackHex = null) {
+  if (fallbackHex && /^#[0-9a-fA-F]{6}$/.test(fallbackHex)) return fallbackHex;
+  return ROUTE_PALETTE[index % ROUTE_PALETTE.length];
+}
+
+export function createDefaultRoute(kind, source = '', colorIndex = 0, defaults = {}) {
+  if (kind === 'notes') {
+    return {
+      source,
+      color: nextRouteColor(colorIndex, defaults.color),
+      boost: defaults.boost ?? 1.0,
+    };
+  }
+  if (kind === 'waveform') {
+    return {
+      source,
+      color: nextRouteColor(colorIndex, defaults.color),
+      gain: defaults.gain ?? 1.0,
+    };
+  }
+  return {
+    source,
+    gate: defaults.gate ?? 0,
+    gateSoftness: defaults.gateSoftness ?? 0.08,
+    curve: defaults.curve ?? 1,
+    gain: defaults.gain ?? 1,
+    invert: Boolean(defaults.invert),
+    min: defaults.min ?? 0,
+    max: defaults.max ?? 1,
+  };
+}
+
+/**
+ * Normalizes either a v2 `{ routes }` patch or a legacy v1 `{ wires, bindings }` patch
+ * into a clean `{ routes }` map matching `preset.inputs`.
+ */
+export function normalizeRoutes(patchObj, preset) {
+  const routes = {};
+  const inputs = preset?.inputs || [];
+
+  for (const inp of inputs) {
+    if (patchObj?.routes && Array.isArray(patchObj.routes[inp.id])) {
+      routes[inp.id] = patchObj.routes[inp.id]
+        .filter((r) => r && typeof r === 'object')
+        .map((r, idx) => createDefaultRoute(inp.kind, r.source || '', idx, r));
+      continue;
+    }
+
+    // Legacy v1 single-wire / binding compatibility
+    const legacyBinding = patchObj?.bindings?.[inp.id];
+    const legacyWire = patchObj?.wires?.[inp.id];
+    if (inp.kind === 'scalar' && legacyWire?.source) {
+      routes[inp.id] = [createDefaultRoute('scalar', legacyWire.source, 0, legacyWire)];
+    } else if (legacyBinding) {
+      routes[inp.id] = [createDefaultRoute(inp.kind, legacyBinding, 0, inp.defaultWire)];
+    } else {
+      routes[inp.id] = [];
+    }
+  }
+
+  return routes;
+}
+
+/**
+ * Allocates reusable scratch containers for zero-allocation per-frame evaluation.
+ */
+export function createRouteScratch(preset) {
+  const values = {};
+  const notes = {};
+  const waves = {};
+  const routeValues = {};
+  const noteTemp = [];
+  const wavePool = [];
+
+  for (const inp of preset?.inputs || []) {
+    if (inp.kind === 'scalar') {
+      values[inp.id] = 0;
+      routeValues[inp.id] = [];
+    } else if (inp.kind === 'notes') {
+      notes[inp.id] = [];
+      routeValues[inp.id] = [];
+    } else if (inp.kind === 'waveform') {
+      waves[inp.id] = [];
+      routeValues[inp.id] = [];
+    }
+  }
+
+  return { values, notes, waves, routeValues, noteTemp, wavePool };
+}
+
+/**
+ * Evaluates all multi-source routes at timestamp `t` into `scratch` with zero per-frame allocations
+ * (beyond initial one-time slot sizing when new routes are added).
+ */
+export function evaluateRoutes(engine, preset, routes, t, scratch) {
+  const inputs = preset?.inputs || [];
+  let wavePoolIdx = 0;
+
+  for (let i = 0; i < inputs.length; i++) {
+    const inp = inputs[i];
+    const list = routes?.[inp.id] || [];
+    const rv = scratch.routeValues[inp.id];
+    rv.length = list.length;
+
+    if (inp.kind === 'scalar') {
+      let combined = 0;
+      for (let r = 0; r < list.length; r++) {
+        const route = list[r];
+        if (!route?.source) {
+          rv[r] = 0;
+          continue;
+        }
+        const raw = engine.getScalar(route.source, t, 0);
+        const shaped = shapeScalar(raw, route);
+        rv[r] = shaped;
+        if (shaped > combined) combined = shaped;
+      }
+      scratch.values[inp.id] = Math.max(0, Math.min(1, combined));
+    } else if (inp.kind === 'notes') {
+      const dst = scratch.notes[inp.id];
+      dst.length = 0;
+      for (let r = 0; r < list.length; r++) {
+        const route = list[r];
+        if (!route?.source) {
+          rv[r] = 0;
+          continue;
+        }
+        const tmp = engine.getActiveNotes(route.source, t, 0.08, scratch.noteTemp);
+        const col = route.color || ROUTE_PALETTE[r % ROUTE_PALETTE.length];
+        const boost = route.boost ?? 1.0;
+        let maxEnv = 0;
+        for (let k = 0; k < tmp.length; k++) {
+          const n = tmp[k];
+          if (n.env > maxEnv) maxEnv = n.env;
+          dst.push({
+            key: n.key,
+            vel: n.vel,
+            age: n.age,
+            dur: n.dur,
+            env: n.env,
+            color: col,
+            boost,
+          });
+        }
+        rv[r] = Math.min(1, maxEnv * (tmp.length > 0 ? 1 : 0));
+      }
+    } else if (inp.kind === 'waveform') {
+      const dst = scratch.waves[inp.id];
+      dst.length = 0;
+      for (let r = 0; r < list.length; r++) {
+        const route = list[r];
+        if (!route?.source) {
+          rv[r] = 0;
+          continue;
+        }
+        let buf = scratch.wavePool[wavePoolIdx];
+        if (!buf) {
+          buf = new Float32Array(32);
+          scratch.wavePool[wavePoolIdx] = buf;
+        }
+        wavePoolIdx++;
+        engine.getWave(route.source, t, buf);
+        const gain = route.gain ?? 1.0;
+        let peak = 0;
+        for (let k = 0; k < buf.length; k++) {
+          const s = buf[k] * gain;
+          buf[k] = s;
+          const a = Math.abs(s);
+          if (a > peak) peak = a;
+        }
+        dst.push({
+          samples: buf,
+          color: route.color || ROUTE_PALETTE[r % ROUTE_PALETTE.length],
+          gain,
+        });
+        rv[r] = Math.min(1, peak);
+      }
+    }
+  }
+
+  return scratch;
+}

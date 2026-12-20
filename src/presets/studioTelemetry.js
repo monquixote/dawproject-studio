@@ -44,6 +44,7 @@ export const studioTelemetryPreset = {
 
     const colA = new THREE.Color(theme.accent);
     const colB = new THREE.Color(theme.accent2);
+    const tmpNoteColor = new THREE.Color();
 
     const hemi = new THREE.HemisphereLight('#b0e0ff', '#0a0e1a', 0.55);
     const key = new THREE.DirectionalLight('#ffffff', 0.85);
@@ -182,30 +183,33 @@ export const studioTelemetryPreset = {
         sb.mat.emissiveIntensity = 0.45 + bVal * 1.45;
       }
 
-      kickRing.scale.setScalar(0.95 + kick * 0.68 + bass * 0.18);
-      kickRingMat.opacity = 0.28 + kick * 0.7;
-      snareRing.scale.setScalar(0.92 + snare * 0.45);
-      snareRingMat.opacity = 0.18 + snare * 0.72;
+      kickRing.scale.setScalar(0.95 + kick * 0.42 + bass * 0.14);
+      kickRingMat.opacity = 0.22 + kick * 0.42;
+      snareRing.scale.setScalar(0.94 + snare * 0.28);
+      snareRingMat.opacity = 0.18 + snare * 0.38;
 
-      arcL.scale.setScalar(0.92 + driveL * 0.26);
-      arcLMat.opacity = 0.25 + driveL * 0.75;
-      arcR.scale.setScalar(0.92 + driveR * 0.26);
-      arcRMat.opacity = 0.25 + driveR * 0.75;
+      arcL.scale.setScalar(0.94 + driveL * 0.22);
+      arcLMat.opacity = 0.25 + driveL * 0.62;
+      arcR.scale.setScalar(0.94 + driveR * 0.22);
+      arcRMat.opacity = 0.25 + driveR * 0.62;
 
-      const wArr = wave.scopeWave;
+      const traces = Array.isArray(wave.scopeWave) ? wave.scopeWave : [];
+      const primaryTrace = traces[0];
+      const wArr = primaryTrace?.samples;
       const hasWave = wArr && wArr.length > 1;
+      scopeMat.color.set(primaryTrace?.color || '#ffffff');
       for (let i = 0; i < scopePts; i++) {
         const u = i / (scopePts - 1);
         const yVal = hasWave
-          ? wArr[i]
-          : Math.sin(u * 12 + t * 9) * (0.2 + (master?.rms || 0) * 0.65) * Math.sin(u * Math.PI);
+          ? Math.max(-1, Math.min(1, wArr[i]))
+          : Math.sin(u * 12 + t * 6.5) * (0.16 + (master?.rms || 0) * 0.45) * Math.sin(u * Math.PI);
         scopePos[i * 3] = (u - 0.5) * 6.4;
-        scopePos[i * 3 + 1] = yVal * 1.85;
+        scopePos[i * 3 + 1] = yVal * 1.75;
         scopePos[i * 3 + 2] = 0;
       }
       scopeGeo.attributes.position.needsUpdate = true;
 
-      // Update MIDI note pillars from leadNotes + chordNotes
+      // Update MIDI note pillars from multi-color leadNotes + chordNotes
       for (let i = 0; i < midiPillars.length; i++) {
         const p = midiPillars[i];
         p.mesh.scale.y = 0.35;
@@ -213,28 +217,31 @@ export const studioTelemetryPreset = {
         p.mat.emissive.setHex(0x000000);
         p.mat.emissiveIntensity = 0;
       }
-      const applyNotes = (list, color, boost) => {
+      const applyNotes = (list, fallbackColor, defaultBoost) => {
         if (!list) return;
         for (let i = 0; i < list.length; i++) {
           const n = list[i];
           const slot = Math.max(0, Math.min(23, n.key - 48));
           const p = midiPillars[slot];
-          const h = 0.8 + n.env * boost;
+          const b = n.boost ?? 1.0;
+          const h = 0.8 + n.env * defaultBoost * Math.min(1.4, b);
           if (h > p.mesh.scale.y) {
+            if (n.color) tmpNoteColor.set(n.color);
+            else tmpNoteColor.copy(fallbackColor);
             p.mesh.scale.y = h;
             p.mesh.position.y = h * 0.5;
-            p.mat.emissive.copy(color);
-            p.mat.emissiveIntensity = 0.9 + n.env * 1.4;
+            p.mat.emissive.copy(tmpNoteColor);
+            p.mat.emissiveIntensity = Math.min(1.9, 0.75 + n.env * 1.1 * b);
           }
         }
       };
-      applyNotes(notes.chordNotes, colB, 2.8);
-      applyNotes(notes.leadNotes, colA, 4.6);
+      applyNotes(notes.chordNotes, colB, 2.6);
+      applyNotes(notes.leadNotes, colA, 4.2);
 
       camera.position.set(
-        Math.sin(t * 0.25) * 2.2 * camEnergy,
-        3.2 + Math.cos(t * 0.2) * 0.7 * camEnergy,
-        13.5 - kick * 0.7 * camEnergy
+        Math.sin(t * 0.22) * 2.0 * camEnergy,
+        3.2 + Math.cos(t * 0.18) * 0.6 * camEnergy,
+        13.5 - kick * 0.35 * camEnergy
       );
       camera.lookAt(0, 0.3, 0);
     }

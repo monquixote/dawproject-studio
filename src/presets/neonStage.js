@@ -89,6 +89,7 @@ export const neonStagePreset = {
 
     const colA = new THREE.Color(theme.accent);
     const colB = new THREE.Color(theme.accent2);
+    const tmpNoteColor = new THREE.Color();
 
     const hemi = new THREE.HemisphereLight('#99ccff', '#1a0b2e', 0.55);
     const dir = new THREE.DirectionalLight('#ffffff', 0.9);
@@ -311,50 +312,72 @@ export const neonStagePreset = {
       const chordCount = (notes.chordNotes || []).length;
       const camEnergy = curTheme?.cameraEnergy ?? 1.0;
 
-      // Grid & sun motion
-      gridMat.uniforms.uTime.value = t * (0.9 + bass * 0.35);
-      gridMat.uniforms.uPulse.value = kick * 0.8 + snare * 0.45 + modCurve * 0.3;
-      sunMat.uniforms.uGlow.value = 0.25 + bass * 0.45 + snare * 0.5 + modCurve * 0.4;
-      sun.scale.setScalar(1 + kick * 0.08 + bass * 0.06);
-      sun.position.y = 7.2 + modCurve * 2.2;
+      // Strictly monotonic grid scroll & gentle breathing (zero strobing!)
+      gridMat.uniforms.uTime.value = t * 0.85;
+      gridMat.uniforms.uPulse.value = kick * 0.35 + snare * 0.2 + modCurve * 0.25;
+      sunMat.uniforms.uGlow.value = 0.22 + bass * 0.25 + snare * 0.22 + modCurve * 0.25;
+      sun.scale.setScalar(1 + kick * 0.045 + bass * 0.04);
+      sun.position.y = 7.2 + modCurve * 1.8;
 
-      // Camera subtle orbital sway + kick push
+      // Camera smooth orbital sway + subtle kick breath
       camera.position.set(
-        Math.sin(t * 0.35) * 2.4 * camEnergy,
-        3.6 + Math.cos(t * 0.28) * 0.55 * camEnergy - kick * 0.28 * camEnergy,
-        13.2 - kick * 0.85 * camEnergy - bass * 0.55 * camEnergy
+        Math.sin(t * 0.28) * 2.1 * camEnergy,
+        3.6 + Math.cos(t * 0.22) * 0.45 * camEnergy - kick * 0.14 * camEnergy,
+        13.2 - kick * 0.35 * camEnergy - bass * 0.28 * camEnergy
       );
       camera.lookAt(0, 1.8, -5.0);
 
-      // Update oscilloscope screen canvas
+      // Update oscilloscope screen canvas with multi-trace colored waveforms
       scopeCtx.clearRect(0, 0, 384, 128);
       scopeCtx.fillStyle = 'rgba(4, 8, 22, 0.55)';
       scopeCtx.fillRect(0, 0, 384, 128);
-      const wArr = wave.scopeWave;
-      const hasWave = wArr && wArr.length > 1;
-      scopeCtx.beginPath();
-      const nPts = hasWave ? wArr.length : 32;
-      for (let i = 0; i < nPts; i++) {
-        const u = i / (nPts - 1);
-        const x = 16 + u * 352;
-        const amp = hasWave
-          ? wArr[i]
-          : Math.sin(u * 14 + t * 8) * (0.18 + (master?.rms || 0) * 0.55) * Math.sin(u * Math.PI);
-        const y = 64 + amp * 48;
-        if (i === 0) scopeCtx.moveTo(x, y);
-        else scopeCtx.lineTo(x, y);
+      const traces = Array.isArray(wave.scopeWave) ? wave.scopeWave : [];
+      if (traces.length > 0) {
+        for (let ti = 0; ti < traces.length; ti++) {
+          const tr = traces[ti];
+          const wArr = tr.samples;
+          if (!wArr || wArr.length < 2) continue;
+          scopeCtx.beginPath();
+          for (let i = 0; i < wArr.length; i++) {
+            const u = i / (wArr.length - 1);
+            const x = 16 + u * 352;
+            const y = 64 + Math.max(-1, Math.min(1, wArr[i])) * 48;
+            if (i === 0) scopeCtx.moveTo(x, y);
+            else scopeCtx.lineTo(x, y);
+          }
+          scopeCtx.strokeStyle = tr.color || curTheme.accent;
+          scopeCtx.lineWidth = 6;
+          scopeCtx.globalAlpha = 0.32;
+          scopeCtx.stroke();
+          scopeCtx.globalAlpha = 0.95;
+          scopeCtx.lineWidth = 2.6;
+          scopeCtx.strokeStyle = ti === 0 ? '#ffffff' : (tr.color || curTheme.accent);
+          scopeCtx.stroke();
+        }
+        scopeCtx.globalAlpha = 1;
+      } else {
+        scopeCtx.beginPath();
+        const nPts = 32;
+        for (let i = 0; i < nPts; i++) {
+          const u = i / (nPts - 1);
+          const x = 16 + u * 352;
+          const amp = Math.sin(u * 14 + t * 6) * (0.14 + (master?.rms || 0) * 0.42) * Math.sin(u * Math.PI);
+          const y = 64 + amp * 48;
+          if (i === 0) scopeCtx.moveTo(x, y);
+          else scopeCtx.lineTo(x, y);
+        }
+        scopeCtx.strokeStyle = curTheme.accent;
+        scopeCtx.lineWidth = 6;
+        scopeCtx.globalAlpha = 0.32;
+        scopeCtx.stroke();
+        scopeCtx.globalAlpha = 1;
+        scopeCtx.lineWidth = 2.6;
+        scopeCtx.strokeStyle = '#ffffff';
+        scopeCtx.stroke();
       }
-      scopeCtx.strokeStyle = curTheme.accent;
-      scopeCtx.lineWidth = 7;
-      scopeCtx.globalAlpha = 0.35;
-      scopeCtx.stroke();
-      scopeCtx.globalAlpha = 1;
-      scopeCtx.lineWidth = 3;
-      scopeCtx.strokeStyle = '#ffffff';
-      scopeCtx.stroke();
       scopeTex.needsUpdate = true;
 
-      // Reset & light 25-key MIDI laser keyboard
+      // Reset & light 25-key MIDI laser keyboard with per-route colors & boosts!
       for (let i = 0; i < allKeys.length; i++) {
         const k = allKeys[i];
         k.mesh.position.y = k.baseY;
@@ -369,18 +392,25 @@ export const neonStagePreset = {
         const n = activeNotes[i];
         const pc = ((n.key % 12) + 12) % 12;
         const targets = byPC[pc];
+        const boost = n.boost ?? 1.0;
+        if (n.color) tmpNoteColor.set(n.color);
+        else tmpNoteColor.copy(i % 2 === 0 ? colA : colB);
+
         for (let j = 0; j < targets.length; j++) {
           const k = targets[j];
-          k.mesh.position.y = k.baseY - 0.1;
-          k.mat.emissive.copy(i % 2 === 0 ? colA : colB);
-          k.mat.emissiveIntensity = 2.0 * n.env;
-          k.beam.visible = true;
-          k.beamMat.uniforms.uTime.value = t;
-          k.beamMat.uniforms.uColor.value.copy(i % 2 === 0 ? colA : colB);
-          k.beamMat.uniforms.uOpacity.value = 0.65 * n.env + modCurve * 0.2;
-          const h = 0.6 + n.env * 0.75 + modCurve * 0.35;
-          k.beam.scale.set(0.75 + n.env * 0.45, h, 0.75 + n.env * 0.45);
-          k.beam.position.y = h * 3.7;
+          const op = (0.48 * n.env + modCurve * 0.14) * boost;
+          if (op > k.beamMat.uniforms.uOpacity.value) {
+            k.mesh.position.y = k.baseY - 0.1;
+            k.mat.emissive.copy(tmpNoteColor);
+            k.mat.emissiveIntensity = Math.min(2.2, 1.55 * n.env * boost);
+            k.beam.visible = true;
+            k.beamMat.uniforms.uTime.value = t;
+            k.beamMat.uniforms.uColor.value.copy(tmpNoteColor);
+            k.beamMat.uniforms.uOpacity.value = Math.min(0.82, op);
+            const h = 0.55 + n.env * 0.65 * Math.min(1.3, boost) + modCurve * 0.25;
+            k.beam.scale.set(0.68 + n.env * 0.36, h, 0.68 + n.env * 0.36);
+            k.beam.position.y = h * 3.7;
+          }
         }
       }
 

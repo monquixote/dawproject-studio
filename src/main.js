@@ -5,6 +5,7 @@ import { autoMapSignals } from './core/autoPatch.js';
 import { generateDemoProject } from './core/demoGenerator.js';
 import { createStage } from './core/stage.js';
 import { exportMp4 } from './core/mp4Exporter.js';
+import { createRouteScratch, evaluateRoutes, normalizeRoutes } from './core/routeEvaluator.js';
 import { createDropModal } from './ui/dropModal.js';
 import { createTransport } from './ui/transport.js';
 import { createInspector } from './ui/inspector.js';
@@ -28,8 +29,8 @@ const appState = {
   engine: null,
   beatClock: new BeatClock({ bpm: 120, beatsPerBar: 4, sections: [{ name: 'Intro', startBar: 1 }] }),
   preset: PRESETS[0],
-  wires: {},
-  bindings: {},
+  routes: {},
+  routeScratch: createRouteScratch(PRESETS[0]),
   artist: 'Monquixote',
   title: 'DAWproject Studio',
   hudVisible: true,
@@ -135,10 +136,17 @@ function applyLoadedBundle(bundle, { title, artist, initialPatch = null }) {
     appState.preset = getPresetById(initialPatch.presetId);
     stage.setPreset(appState.preset, initialPatch.theme || null);
   }
+  appState.routeScratch = createRouteScratch(appState.preset);
   const auto = autoMapSignals(bundle, appState.preset);
-  appState.wires = initialPatch?.wires ? { ...auto.wires, ...initialPatch.wires } : auto.wires;
-  appState.bindings = initialPatch?.bindings ? { ...auto.bindings, ...initialPatch.bindings } : auto.bindings;
-  appState.engine.setPatch(appState.wires);
+  if (initialPatch) {
+    const normalized = normalizeRoutes(initialPatch, appState.preset);
+    appState.routes = {};
+    for (const inp of appState.preset.inputs) {
+      appState.routes[inp.id] = normalized[inp.id]?.length ? normalized[inp.id] : (auto.routes[inp.id] || []);
+    }
+  } else {
+    appState.routes = auto.routes;
+  }
 
   stage.setHudMeta({ artist: appState.artist, title: appState.title, visible: appState.hudVisible });
   projectBadge.textContent = `${appState.title} • ${Math.round(bpm)} BPM • ${bundle.catalog.length} signals`;
@@ -160,8 +168,7 @@ function applyLoadedBundle(bundle, { title, artist, initialPatch = null }) {
   inspector.renderPatchbayTab({
     bundle: appState.bundle,
     preset: appState.preset,
-    wires: appState.wires,
-    bindings: appState.bindings,
+    routes: appState.routes,
   });
   inspector.renderSignalsTab(appState.bundle);
 }
@@ -191,12 +198,11 @@ const inspector = createInspector({
   onSelectPreset(presetId) {
     const next = getPresetById(presetId);
     appState.preset = next;
+    appState.routeScratch = createRouteScratch(next);
     stage.setPreset(next);
     if (appState.bundle) {
       const auto = autoMapSignals(appState.bundle, next);
-      appState.wires = auto.wires;
-      appState.bindings = auto.bindings;
-      appState.engine.setPatch(appState.wires);
+      appState.routes = auto.routes;
     }
     inspector.renderSceneTab({
       preset: next,
@@ -208,8 +214,7 @@ const inspector = createInspector({
     inspector.renderPatchbayTab({
       bundle: appState.bundle,
       preset: next,
-      wires: appState.wires,
-      bindings: appState.bindings,
+      routes: appState.routes,
     });
     inspector.renderSignalsTab(appState.bundle);
   },
@@ -225,18 +230,15 @@ const inspector = createInspector({
     }
     stage.setHudMeta(partial);
   },
-  onPatchChange(wires, bindings) {
-    appState.wires = wires;
-    appState.bindings = bindings;
-    appState.engine?.setPatch(wires);
+  onPatchChange(routes) {
+    appState.routes = routes;
   },
   onDownloadPatch() {
     const payload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       presetId: appState.preset.id,
       theme: stage.getTheme(),
-      wires: appState.wires,
-      bindings: appState.bindings,
+      routes: appState.routes,
     };
     downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), 'patch.json');
   },
@@ -245,13 +247,12 @@ const inspector = createInspector({
       const parsed = JSON.parse(await file.text());
       if (parsed.presetId) {
         appState.preset = getPresetById(parsed.presetId);
+        appState.routeScratch = createRouteScratch(appState.preset);
         stage.setPreset(appState.preset, parsed.theme || null);
       } else if (parsed.theme) {
         stage.setTheme(parsed.theme);
       }
-      if (parsed.wires) appState.wires = parsed.wires;
-      if (parsed.bindings) appState.bindings = parsed.bindings;
-      appState.engine?.setPatch(appState.wires);
+      appState.routes = normalizeRoutes(parsed, appState.preset);
       inspector.renderSceneTab({
         preset: appState.preset,
         theme: stage.getTheme(),
@@ -262,8 +263,7 @@ const inspector = createInspector({
       inspector.renderPatchbayTab({
         bundle: appState.bundle,
         preset: appState.preset,
-        wires: appState.wires,
-        bindings: appState.bindings,
+        routes: appState.routes,
       });
     } catch (err) {
       alert(`Failed to load patch.json: ${err?.message || err}`);
@@ -308,7 +308,7 @@ const inspector = createInspector({
         engine: appState.engine,
         beatClock: appState.beatClock,
         preset: appState.preset,
-        bindings: appState.bindings,
+        routes: appState.routes,
         audioBlob: appState.audioBlob,
         duration: appState.duration,
         width,
@@ -353,7 +353,7 @@ inspector.renderSceneTab({
   title: appState.title,
   hudVisible: appState.hudVisible,
 });
-inspector.renderPatchbayTab({ bundle: null, preset: appState.preset, wires: {}, bindings: {} });
+inspector.renderPatchbayTab({ bundle: null, preset: appState.preset, routes: {} });
 inspector.renderSignalsTab(null);
 
 async function handleLoadDemo({ onProgress } = {}) {
@@ -482,8 +482,6 @@ window.addEventListener('keydown', (e) => {
 });
 
 // Main 60fps deterministic render loop
-const noteScratchMap = {};
-const waveScratchMap = {};
 const emptyObj = {};
 
 function tick(now) {
@@ -511,25 +509,14 @@ function tick(now) {
   let notes = emptyObj;
   let wave = emptyObj;
   let master = null;
+  let evaluated = null;
 
   if (appState.engine) {
-    values = appState.engine.samplePatch(t);
+    evaluated = evaluateRoutes(appState.engine, appState.preset, appState.routes, t, appState.routeScratch);
+    values = evaluated.values;
+    notes = evaluated.notes;
+    wave = evaluated.waves;
     master = appState.engine.getMaster(t);
-
-    notes = noteScratchMap;
-    wave = waveScratchMap;
-    for (const inp of appState.preset.inputs) {
-      const boundId = appState.bindings[inp.id];
-      if (inp.kind === 'notes') {
-        if (!noteScratchMap[inp.id]) noteScratchMap[inp.id] = [];
-        if (boundId) appState.engine.getActiveNotes(boundId, t, 0.08, noteScratchMap[inp.id]);
-        else noteScratchMap[inp.id].length = 0;
-      } else if (inp.kind === 'waveform') {
-        if (!waveScratchMap[inp.id]) waveScratchMap[inp.id] = new Float32Array(32);
-        if (boundId) appState.engine.getWave(boundId, t, waveScratchMap[inp.id]);
-        else waveScratchMap[inp.id].fill(0);
-      }
-    }
   }
 
   stage.renderFrame(t, { engine: appState.engine, values, notes, wave, master, timeInfo }, appState.duration);
@@ -537,7 +524,7 @@ function tick(now) {
 
   if (appState.engine && now - appState.lastMeterMs > 48) {
     appState.lastMeterMs = now;
-    inspector.updateMeters(t, appState.engine, values, notes);
+    inspector.updateMeters(t, appState.engine, evaluated);
   }
 }
 
