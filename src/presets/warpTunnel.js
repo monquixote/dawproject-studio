@@ -19,7 +19,7 @@ function disposeObject(obj) {
 export const warpTunnelPreset = {
   id: 'warp-tunnel',
   name: 'Celestial Warp Tunnel',
-  description: 'Rotating octagonal neon portals, orbiting crystal shards, sub-bass shockwave halo, and stereo warp streaks.',
+  description: 'Rotating octagonal neon portals, central 3D geodesic core beacon with 12 pitch-class spokes, orbiting crystals, and stereo warp streaks.',
   defaultTheme: {
     accent: '#00e5ff',
     accent2: '#c060ff',
@@ -30,7 +30,7 @@ export const warpTunnelPreset = {
   inputs: [
     { id: 'kick', label: 'Portal Surge & Shockwave', kind: 'scalar', roleHint: 'kick' },
     { id: 'snare', label: 'Crystal Flare', kind: 'scalar', roleHint: 'snare' },
-    { id: 'bass', label: 'Tunnel Speed Boost', kind: 'scalar', roleHint: 'low' },
+    { id: 'bass', label: 'Portal Bass Breath', kind: 'scalar', roleHint: 'low' },
     { id: 'leadNotes', label: 'Core Beacon Pulse', kind: 'notes', roleHint: 'lead' },
     { id: 'chordNotes', label: 'Crystal Shimmer', kind: 'notes', roleHint: 'chords' },
     { id: 'driveL', label: 'Left Warp Streaks', kind: 'scalar', roleHint: 'audioL', defaultWire: { gate: 0.1 } },
@@ -47,9 +47,9 @@ export const warpTunnelPreset = {
     const tmpTintA = new THREE.Color();
     const tmpTintB = new THREE.Color();
 
-    const hemi = new THREE.HemisphereLight('#aaddff', '#16092e', 0.5);
-    const light = new THREE.PointLight('#ffffff', 25, 90, 1.5);
-    light.position.set(0, 0, -18);
+    const hemi = new THREE.HemisphereLight('#aaddff', '#16092e', 0.45);
+    const light = new THREE.PointLight('#cceeff', 14, 90, 1.5);
+    light.position.set(0, 0, -26);
     root.add(hemi, light);
 
     // 1) 12 Rotating Octagonal Portal Rings
@@ -110,7 +110,60 @@ export const warpTunnelPreset = {
       crystals.push({ mesh, ang, rad, z0, idx: i });
     }
 
-    // 3) Expanding Sub-Bass Shockwave Halo
+    // 3) Central 3D Geodesic Core Beacon + 12-Semitone Harmonic Halo Spokes
+    const beaconGroup = new THREE.Group();
+    beaconGroup.position.set(0, 0, -11);
+    root.add(beaconGroup);
+
+    const coreGeo = new THREE.IcosahedronGeometry(1.12, 1);
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: colA.clone(),
+      emissive: colA.clone(),
+      emissiveIntensity: 0.35,
+      metalness: 0.35,
+      roughness: 0.32,
+      flatShading: true,
+    });
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    beaconGroup.add(coreMesh);
+
+    const cageGeo = new THREE.IcosahedronGeometry(1.56, 1);
+    const cageMat = new THREE.MeshBasicMaterial({
+      color: colB.clone(),
+      wireframe: true,
+      transparent: true,
+      opacity: 0.44,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const cageMesh = new THREE.Mesh(cageGeo, cageMat);
+    beaconGroup.add(cageMesh);
+
+    const spokeGeo = new THREE.BoxGeometry(0.18, 0.95, 0.18);
+    const spokes = [];
+    for (let pc = 0; pc < 12; pc++) {
+      const angle = (pc / 12) * Math.PI * 2;
+      const baseCol = pc % 2 === 0 ? colA : colB;
+      const mat = new THREE.MeshStandardMaterial({
+        color: baseCol.clone(),
+        emissive: baseCol.clone(),
+        emissiveIntensity: 0.36,
+        metalness: 0.25,
+        roughness: 0.28,
+      });
+      const mesh = new THREE.Mesh(spokeGeo, mat);
+      const dirX = Math.cos(angle);
+      const dirY = Math.sin(angle);
+      mesh.position.set(dirX * 2.15, dirY * 2.15, 0);
+      mesh.rotation.z = angle - Math.PI / 2;
+      beaconGroup.add(mesh);
+      spokes.push({ mesh, mat, dirX, dirY, pc });
+    }
+    const spokeEnvs = new Float32Array(12);
+    const spokeHasColor = new Uint8Array(12);
+    const spokeRouteColors = Array.from({ length: 12 }, () => new THREE.Color());
+
+    // 4) Expanding Sub-Bass Shockwave Halo
     const shockMat = new THREE.MeshBasicMaterial({
       color: colA.clone(),
       transparent: true,
@@ -120,10 +173,10 @@ export const warpTunnelPreset = {
       side: THREE.DoubleSide,
     });
     const shock = new THREE.Mesh(new THREE.RingGeometry(1.5, 2.15, 48), shockMat);
-    shock.position.set(0, 0, -14);
+    shock.position.set(0, 0, -12);
     root.add(shock);
 
-    // 4) Stereo L/R Starfield Warp Streaks (soft radial glowing orbs)
+    // 5) Stereo L/R Starfield Warp Streaks (soft radial glowing orbs)
     const dotCanvas = document.createElement('canvas');
     dotCanvas.width = 64;
     dotCanvas.height = 64;
@@ -177,6 +230,15 @@ export const warpTunnelPreset = {
       cMatA.emissive.copy(colA);
       cMatB.color.copy(colB);
       cMatB.emissive.copy(colB);
+      coreMat.color.copy(colA);
+      coreMat.emissive.copy(colA);
+      cageMat.color.copy(colB);
+      for (let i = 0; i < spokes.length; i++) {
+        const sp = spokes[i];
+        const baseCol = sp.pc % 2 === 0 ? colA : colB;
+        sp.mat.color.copy(baseCol);
+        sp.mat.emissive.copy(baseCol);
+      }
       shockMat.color.copy(colA);
       streakL.mat.color.copy(colA);
       streakR.mat.color.copy(colB);
@@ -193,8 +255,29 @@ export const warpTunnelPreset = {
       const leadList = notes.leadNotes || [];
       const chordList = notes.chordNotes || [];
       let leadEnv = 0;
+      let leadTopColor = null;
       let chordEnv = 0;
-      for (let i = 0; i < leadList.length; i++) leadEnv = Math.max(leadEnv, leadList[i].env || 0);
+      spokeEnvs.fill(0);
+      spokeHasColor.fill(0);
+      for (let i = 0; i < leadList.length; i++) {
+        const n = leadList[i];
+        const env = n.env || 0;
+        if (env > leadEnv) {
+          leadEnv = env;
+          leadTopColor = n.color || null;
+        }
+        const key = typeof n.key === 'number' ? n.key : 0;
+        const pc = ((key % 12) + 12) % 12;
+        if (env > spokeEnvs[pc]) {
+          spokeEnvs[pc] = env;
+          if (n.color) {
+            spokeRouteColors[pc].set(n.color);
+            spokeHasColor[pc] = 1;
+          } else {
+            spokeHasColor[pc] = 0;
+          }
+        }
+      }
       for (let i = 0; i < chordList.length; i++) chordEnv = Math.max(chordEnv, chordList[i].env || 0);
       const camEnergy = curTheme?.cameraEnergy ?? 1.0;
 
@@ -241,8 +324,45 @@ export const warpTunnelPreset = {
         cr.mesh.rotation.set(t * 0.45 + cr.idx, t * 0.65, 0);
       }
 
-      shock.scale.setScalar(1.6 + (1 - kick) * 0.85);
-      shockMat.opacity = kick * 0.34;
+      shock.scale.setScalar(1.8 + (1 - kick) * 0.95);
+      shockMat.opacity = kick * 0.3;
+
+      // Update Central 3D Core Beacon & 12-Semitone Harmonic Halo Spokes (calm, zero strobing)
+      beaconGroup.rotation.y = t * 0.32;
+      beaconGroup.rotation.x = t * 0.22;
+      cageMesh.rotation.y = -t * 0.55;
+      cageMesh.rotation.x = -t * 0.38;
+
+      const coreScale = 0.94 + leadEnv * 0.24 + kick * 0.08;
+      coreMesh.scale.setScalar(coreScale);
+      if (leadTopColor) {
+        tmpTintA.set(leadTopColor);
+        coreMat.color.copy(colA).lerp(tmpTintA, Math.min(0.85, 0.3 + leadEnv * 0.55));
+        coreMat.emissive.copy(coreMat.color);
+      } else {
+        coreMat.color.copy(colA);
+        coreMat.emissive.copy(colA);
+      }
+      coreMat.emissiveIntensity = 0.28 + leadEnv * 0.62 + kick * 0.08;
+      cageMat.opacity = 0.32 + leadEnv * 0.18 + bass * 0.1;
+
+      for (let i = 0; i < 12; i++) {
+        const sp = spokes[i];
+        const env = spokeEnvs[i];
+        const s = 0.5 + env * 1.45;
+        const r = 1.82 + 0.475 * s;
+        sp.mesh.position.set(sp.dirX * r, sp.dirY * r, 0);
+        sp.mesh.scale.set(1, s, 1);
+
+        const baseCol = sp.pc % 2 === 0 ? colA : colB;
+        if (spokeHasColor[i]) {
+          sp.mat.color.copy(baseCol).lerp(spokeRouteColors[i], Math.min(1, 0.4 + env * 0.6));
+        } else {
+          sp.mat.color.copy(baseCol);
+        }
+        sp.mat.emissive.copy(sp.mat.color);
+        sp.mat.emissiveIntensity = 0.3 + env * 0.85;
+      }
 
       const updateStreak = (st, drive) => {
         for (let i = 0; i < st.seeds.length; i++) {
