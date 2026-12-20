@@ -8,6 +8,7 @@
 
 import { isWebCodecsSupported } from '../core/mp4Exporter.js';
 import { NOTE_MOTION_MODES, createDefaultRoute, nextRouteColor } from '../core/routeEvaluator.js';
+import { PALETTE_PRESETS } from '../core/palettes.js';
 
 const KIND_GROUPS = [
   ['Master', (s) => s.groupName === 'Master'],
@@ -123,6 +124,7 @@ export function createInspector({
     lookWrap.className = 'panel-section';
     lookWrap.innerHTML = `
       <h2>Look &amp; Colors</h2>
+      <div class="palette-grid" id="palette-grid"></div>
       <div class="color-row">
         <label class="color-field"><span>Accent 1</span><input id="inp-col-a" type="color" value="${escapeAttr(theme.accent)}" /></label>
         <label class="color-field"><span>Accent 2</span><input id="inp-col-b" type="color" value="${escapeAttr(theme.accent2)}" /></label>
@@ -137,9 +139,55 @@ export function createInspector({
         <input id="inp-cam" type="range" min="0" max="2" step="0.05" value="${theme.cameraEnergy}" />
       </label>
     `;
-    lookWrap.querySelector('#inp-col-a').addEventListener('input', (e) => onThemeChange({ accent: e.target.value }));
-    lookWrap.querySelector('#inp-col-b').addEventListener('input', (e) => onThemeChange({ accent2: e.target.value }));
-    lookWrap.querySelector('#inp-col-bg').addEventListener('input', (e) => onThemeChange({ bg: e.target.value }));
+    const colAInp = lookWrap.querySelector('#inp-col-a');
+    const colBInp = lookWrap.querySelector('#inp-col-b');
+    const colBgInp = lookWrap.querySelector('#inp-col-bg');
+    const palGrid = lookWrap.querySelector('#palette-grid');
+    const palBtns = [];
+
+    const syncPaletteActive = () => {
+      const a = colAInp.value.toLowerCase();
+      const b = colBInp.value.toLowerCase();
+      const bg = colBgInp.value.toLowerCase();
+      for (const { btn, pal } of palBtns) {
+        const match =
+          pal.accent.toLowerCase() === a &&
+          pal.accent2.toLowerCase() === b &&
+          pal.bg.toLowerCase() === bg;
+        btn.classList.toggle('is-active', match);
+        btn.setAttribute('aria-pressed', match ? 'true' : 'false');
+      }
+    };
+
+    for (const pal of PALETTE_PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'palette-chip';
+      btn.innerHTML = `<span class="palette-swatches"><i style="background:${escapeAttr(pal.accent)}"></i><i style="background:${escapeAttr(pal.accent2)}"></i><i style="background:${escapeAttr(pal.bg)}"></i></span><span>${escapeAttr(pal.name)}</span>`;
+      btn.addEventListener('click', () => {
+        colAInp.value = pal.accent;
+        colBInp.value = pal.accent2;
+        colBgInp.value = pal.bg;
+        onThemeChange({ accent: pal.accent, accent2: pal.accent2, bg: pal.bg });
+        syncPaletteActive();
+      });
+      palGrid.appendChild(btn);
+      palBtns.push({ btn, pal });
+    }
+    syncPaletteActive();
+
+    colAInp.addEventListener('input', (e) => {
+      onThemeChange({ accent: e.target.value });
+      syncPaletteActive();
+    });
+    colBInp.addEventListener('input', (e) => {
+      onThemeChange({ accent2: e.target.value });
+      syncPaletteActive();
+    });
+    colBgInp.addEventListener('input', (e) => {
+      onThemeChange({ bg: e.target.value });
+      syncPaletteActive();
+    });
     const valBloom = lookWrap.querySelector('#val-bloom');
     lookWrap.querySelector('#inp-bloom').addEventListener('input', (e) => {
       const v = Number.parseFloat(e.target.value);

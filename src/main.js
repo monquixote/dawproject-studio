@@ -42,7 +42,16 @@ const appState = {
   exportAbort: null,
   previewTime: 0,
   lastMeterMs: 0,
+  clockAnchorWall: 0,
+  clockAnchorAudio: 0,
+  lastPlayT: 0,
+  wasPlaying: false,
 };
+
+function resetAudioClock(sec = 0) {
+  appState.wasPlaying = false;
+  appState.lastPlayT = Math.max(0, sec || 0);
+}
 
 stage.setPreset(appState.preset);
 stage.setHudMeta({ artist: appState.artist, title: appState.title, visible: appState.hudVisible });
@@ -121,6 +130,7 @@ function applyLoadedBundle(bundle, { title, artist, initialPatch = null }) {
   appState.title = title || appState.title;
   appState.artist = artist || appState.artist;
   appState.previewTime = Math.min(2.5, appState.duration * 0.5);
+  resetAudioClock(appState.previewTime);
 
   const bpm = bundle.project?.bpm || 120;
   const beatsPerBar = bundle.project?.beatsPerBar || 4;
@@ -187,6 +197,7 @@ const transport = createTransport({
     const clamped = Math.max(0, Math.min(appState.duration || 0, sec));
     if (appState.audioUrl) audioEl.currentTime = clamped;
     appState.previewTime = clamped;
+    resetAudioClock(clamped);
   },
   onLoopToggle(enabled) {
     appState.loopSection = enabled;
@@ -380,6 +391,7 @@ async function handleLoadDemo({ onProgress } = {}) {
   // Jump right to Drop preview so the first paused frame looks awesome!
   audioEl.currentTime = 7.5;
   appState.previewTime = 7.5;
+  resetAudioClock(7.5);
 }
 
 const dropModal = createDropModal({
@@ -473,11 +485,13 @@ window.addEventListener('keydown', (e) => {
     const next = Math.min(appState.duration, (audioEl.currentTime || 0) + step);
     audioEl.currentTime = next;
     appState.previewTime = next;
+    resetAudioClock(next);
   } else if (e.key === 'ArrowLeft') {
     const step = appState.beatClock.barSec;
     const next = Math.max(0, (audioEl.currentTime || 0) - step);
     audioEl.currentTime = next;
     appState.previewTime = next;
+    resetAudioClock(next);
   }
 });
 
@@ -489,7 +503,34 @@ function tick(now) {
   if (appState.isExporting) return;
 
   const hasAudio = Boolean(appState.audioUrl);
-  let t = hasAudio && !audioEl.paused ? audioEl.currentTime : hasAudio ? audioEl.currentTime : now * 0.001;
+  let t;
+  if (hasAudio && !audioEl.paused) {
+    // Wall-clock PLL synced to audioEl.currentTime (eliminates stepped ~20-40Hz currentTime judder!)
+    const actual = audioEl.currentTime;
+    if (!appState.wasPlaying) {
+      appState.clockAnchorWall = now;
+      appState.clockAnchorAudio = actual;
+      appState.lastPlayT = actual;
+      appState.wasPlaying = true;
+      t = actual;
+    } else {
+      const predicted = appState.clockAnchorAudio + (now - appState.clockAnchorWall) / 1000;
+      const drift = actual - predicted;
+      if (Math.abs(drift) > 0.12) {
+        appState.clockAnchorWall = now;
+        appState.clockAnchorAudio = actual;
+        t = actual;
+      } else {
+        appState.clockAnchorAudio += drift * 0.06;
+        t = Math.max(appState.lastPlayT, appState.clockAnchorAudio + (now - appState.clockAnchorWall) / 1000);
+      }
+      t = Math.max(0, Math.min(appState.duration || Infinity, t));
+      appState.lastPlayT = t;
+    }
+  } else {
+    appState.wasPlaying = false;
+    t = hasAudio ? audioEl.currentTime : now * 0.001;
+  }
 
   // Section loop support
   if (appState.loopSection && hasAudio && !audioEl.paused && appState.bundle?.markers?.length) {
@@ -501,11 +542,13 @@ function tick(now) {
     if (t >= endSec - 0.03) {
       audioEl.currentTime = startSec;
       t = startSec;
+      resetAudioClock(startSec);
     }
   }
 
   const timeInfo = appState.beatClock.getTimeInfo(t);
   let values = emptyObj;
+  let smooth = emptyObj;
   let notes = emptyObj;
   let wave = emptyObj;
   let master = null;
@@ -518,11 +561,12 @@ function tick(now) {
       master,
     });
     values = evaluated.values;
+    smooth = evaluated.smooth || emptyObj;
     notes = evaluated.notes;
     wave = evaluated.waves;
   }
 
-  stage.renderFrame(t, { engine: appState.engine, values, notes, wave, master, timeInfo }, appState.duration);
+  stage.renderFrame(t, { engine: appState.engine, values, smooth, notes, wave, master, timeInfo }, appState.duration);
   transport.update({ t: hasAudio ? t : 0, playing: hasAudio && !audioEl.paused, timeInfo });
 
   if (appState.engine && now - appState.lastMeterMs > 48) {

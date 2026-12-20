@@ -299,7 +299,7 @@ export async function exportMp4({
 
       stage.renderFrame(
         t,
-        { engine, values: evaluated.values, notes: evaluated.notes, wave: evaluated.waves, master, timeInfo },
+        { engine, values: evaluated.values, smooth: evaluated.smooth, notes: evaluated.notes, wave: evaluated.waves, master, timeInfo },
         duration
       );
       compCtx.drawImage(glCanvas, 0, 0, width, height);

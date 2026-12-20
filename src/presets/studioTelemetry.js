@@ -165,13 +165,14 @@ export const studioTelemetryPreset = {
       arcRMat.color.copy(colB);
     }
 
-    function update(t, { values, notes, wave, master, theme: curTheme }) {
+    function update(t, { values, smooth, notes, wave, master, theme: curTheme }) {
       const kick = values.kick || 0;
       const snare = values.snare || 0;
       const bass = values.bass || 0;
+      const sBass = smooth?.bass ?? bass;
       const driveL = values.driveL || 0;
       const driveR = values.driveR || 0;
-      const modCurve = values.modCurve || 0;
+      const modCurve = smooth?.modCurve ?? values.modCurve ?? 0;
       const camEnergy = curTheme?.cameraEnergy ?? 0.85;
 
       ringGroup.rotation.y = t * 0.22;
@@ -251,7 +252,7 @@ export const studioTelemetryPreset = {
       camera.position.set(
         Math.sin(t * 0.22) * 1.55 * camEnergy,
         3.2 + Math.cos(t * 0.18) * 0.6 * camEnergy,
-        13.5 - kick * 0.35 * camEnergy
+        13.5 - sBass * 0.12 * camEnergy
       );
       camera.lookAt(0, 0.3, 0);
     }

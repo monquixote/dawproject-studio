@@ -257,13 +257,13 @@ export const vectorballsPreset = {
       cageMat.color.copy(colA);
     }
 
-    function update(t, { engine, values, notes, timeInfo, theme: curTheme }) {
-      const kick = values.kick || 0;
-      const snare = values.snare || 0;
-      const bass = values.bass || 0;
-      const driveL = values.driveL || 0;
-      const driveR = values.driveR || 0;
-      const modCurve = values.modCurve || 0;
+    function update(t, { engine, values, smooth, notes, timeInfo, theme: curTheme }) {
+      const sKick = smooth?.kick ?? values.kick ?? 0;
+      const snare = smooth?.snare ?? values.snare ?? 0;
+      const sBass = smooth?.bass ?? values.bass ?? 0;
+      const sL = smooth?.driveL ?? values.driveL ?? 0;
+      const sR = smooth?.driveR ?? values.driveR ?? 0;
+      const sMod = smooth?.modCurve ?? values.modCurve ?? 0;
       const camEnergy = curTheme?.cameraEnergy ?? 1.0;
 
       // Deterministic shape morph driven by DAW arrangement markers (or 8-bar phrases)
@@ -330,7 +330,7 @@ export const vectorballsPreset = {
       const sy = Math.sin(rotY);
       const cx = Math.cos(rotX);
       const sx = Math.sin(rotX);
-      const breath = 1 + bass * 0.09 + kick * 0.11;
+      const breath = 1 + sBass * 0.06 + sKick * 0.06;
 
       baseColorA.copy(colA);
       baseColorB.copy(colB);
@@ -341,8 +341,8 @@ export const vectorballsPreset = {
         const by = sPrev[i3 + 1] + (sCur[i3 + 1] - sPrev[i3 + 1]) * blend;
         const bz = sPrev[i3 + 2] + (sCur[i3 + 2] - sPrev[i3 + 2]) * blend;
 
-        // Gentle helical Y-twist modulated by stereo envelopes & modCurve
-        const twist = (modCurve * 0.65 + (bx < 0 ? -driveL : driveR) * 0.35) * (by * 0.16);
+        // Gentle helical Y-twist modulated by smoothed stereo envelopes & modCurve
+        const twist = (sMod * 0.32 + (bx < 0 ? -sL : sR) * 0.18) * (by * 0.14);
         const ct = Math.cos(twist);
         const st = Math.sin(twist);
         let x = bx * ct - bz * st;
@@ -360,10 +360,10 @@ export const vectorballsPreset = {
         const pc = i % 12;
         const leadEnv = pcLeadEnv[pc];
         const chordEnv = pcChordEnv[pc];
-        const radScale = breath + leadEnv * 0.11;
+        const radScale = breath + leadEnv * 0.07;
 
         const len = Math.hypot(x, y, z) || 1;
-        const push = leadEnv * 0.42;
+        const push = leadEnv * 0.28;
         x = x * radScale + (x / len) * push;
         y = y * radScale + (y / len) * push;
         z = z * radScale + (z / len) * push;
@@ -395,16 +395,16 @@ export const vectorballsPreset = {
 
       cage.rotation.y = -t * 0.1;
       cage.rotation.x = t * 0.07;
-      cageMat.opacity = 0.08 + bass * 0.06;
+      cageMat.opacity = 0.08 + sBass * 0.05;
       stars.rotation.z = t * 0.015;
 
-      ptA.intensity = 16 + driveL * 14 + snare * 8;
-      ptB.intensity = 16 + driveR * 14 + snare * 8;
+      ptA.intensity = 16 + sL * 12 + snare * 6;
+      ptB.intensity = 16 + sR * 12 + snare * 6;
 
       camera.position.set(
-        Math.sin(t * 0.24) * 2.2 * camEnergy,
-        0.8 + Math.cos(t * 0.19) * 0.7 * camEnergy,
-        13.6 - kick * 0.35 * camEnergy
+        Math.sin(t * 0.24) * 2.1 * camEnergy,
+        0.8 + Math.cos(t * 0.19) * 0.65 * camEnergy,
+        13.6
       );
       camera.lookAt(0, -0.25, 0);
     }

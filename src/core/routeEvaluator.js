@@ -96,6 +96,7 @@ export function normalizeRoutes(patchObj, preset) {
  */
 export function createRouteScratch(preset) {
   const values = {};
+  const smooth = {};
   const notes = {};
   const waves = {};
   const routeValues = {};
@@ -106,6 +107,7 @@ export function createRouteScratch(preset) {
   for (const inp of preset?.inputs || []) {
     if (inp.kind === 'scalar') {
       values[inp.id] = 0;
+      smooth[inp.id] = 0;
       routeValues[inp.id] = [];
     } else if (inp.kind === 'notes') {
       notes[inp.id] = [];
@@ -116,7 +118,20 @@ export function createRouteScratch(preset) {
     }
   }
 
-  return { values, notes, waves, routeValues, noteTemp, notePool, wavePool };
+  return { values, smooth, notes, waves, routeValues, noteTemp, notePool, wavePool };
+}
+
+function evalScalarRoutesAt(engine, list, t) {
+  let combined = 0;
+  const safeT = Math.max(0, t);
+  for (let r = 0; r < list.length; r++) {
+    const route = list[r];
+    if (!route?.source) continue;
+    const raw = engine.getScalar(route.source, safeT, 0);
+    const shaped = shapeScalar(raw, route);
+    if (shaped > combined) combined = shaped;
+  }
+  return Math.max(0, Math.min(1, combined));
 }
 
 /**
@@ -156,7 +171,17 @@ export function evaluateRoutes(engine, preset, routes, t, scratch, context = nul
         rv[r] = shaped;
         if (shaped > combined) combined = shaped;
       }
-      scratch.values[inp.id] = Math.max(0, Math.min(1, combined));
+      const curVal = Math.max(0, Math.min(1, combined));
+      scratch.values[inp.id] = curVal;
+      if (inp.id === 'kick' || inp.id === 'snare') {
+        const v1 = evalScalarRoutesAt(engine, list, t - 0.03);
+        scratch.smooth[inp.id] = curVal * 0.65 + v1 * 0.35;
+      } else {
+        const v1 = evalScalarRoutesAt(engine, list, t - 0.045);
+        const v2 = evalScalarRoutesAt(engine, list, t - 0.09);
+        const v3 = evalScalarRoutesAt(engine, list, t - 0.14);
+        scratch.smooth[inp.id] = curVal * 0.34 + v1 * 0.28 + v2 * 0.22 + v3 * 0.16;
+      }
     } else if (inp.kind === 'notes') {
       const dst = scratch.notes[inp.id];
       dst.length = 0;

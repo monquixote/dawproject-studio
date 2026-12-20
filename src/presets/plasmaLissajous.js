@@ -346,13 +346,13 @@ export const plasmaLissajousPreset = {
       reticleMat.color.copy(colA);
     }
 
-    function update(t, { values, notes, wave, master, theme: curTheme }) {
-      const kick = values.kick || 0;
-      const snare = values.snare || 0;
-      const bass = values.bass || 0;
-      const driveL = values.driveL || 0;
-      const driveR = values.driveR || 0;
-      const modCurve = values.modCurve || 0;
+    function update(t, { values, smooth, notes, wave, master, theme: curTheme }) {
+      const sKick = smooth?.kick ?? values.kick ?? 0;
+      const snare = smooth?.snare ?? values.snare ?? 0;
+      const sBass = smooth?.bass ?? values.bass ?? 0;
+      const sL = smooth?.driveL ?? values.driveL ?? 0;
+      const sR = smooth?.driveR ?? values.driveR ?? 0;
+      const sMod = smooth?.modCurve ?? values.modCurve ?? 0;
       const rms = master?.rms || 0;
       const camEnergy = curTheme?.cameraEnergy ?? 0.9;
 
@@ -375,12 +375,12 @@ export const plasmaLissajousPreset = {
         chordCol.copy(colB);
       }
 
-      plasmaMat.uniforms.uTime.value = t * 0.26;
+      plasmaMat.uniforms.uTime.value = t * 0.24;
       plasmaMat.uniforms.uAspect.value = camera.aspect || 16 / 9;
       plasmaMat.uniforms.uChordCol.value.copy(chordCol);
-      plasmaMat.uniforms.uBass.value = bass;
+      plasmaMat.uniforms.uBass.value = sBass;
       plasmaMat.uniforms.uSnare.value = snare;
-      plasmaMat.uniforms.uWarp.value = 1.45 + bass * 0.45 + modCurve * 0.35;
+      plasmaMat.uniforms.uWarp.value = 1.52 + sBass * 0.18 + sMod * 0.14;
 
       // Extract up to 4 active leadNotes for harmonic petals & trace colors
       const leadList = notes.leadNotes || [];
@@ -399,9 +399,9 @@ export const plasmaLissajousPreset = {
         }
         if (hCount < 4) {
           const pc = (((n.key || 0) % 12) + 12) % 12;
-          hAmp[hCount] = 0.42 * env * Math.min(1.3, n.boost ?? 1.0);
+          hAmp[hCount] = 0.26 * env * Math.min(1.25, n.boost ?? 1.0);
           hFreq[hCount] = 2 + (pc % 6);
-          hPhase[hCount] = t * 0.75 + pc * 0.52;
+          hPhase[hCount] = t * 0.65 + pc * 0.52;
           hCount++;
         }
       }
@@ -428,17 +428,17 @@ export const plasmaLissajousPreset = {
       }
       ribbonGhost.mat.uniforms.uIntensity.value = 0.65 + topChordEnv * 0.35 + snare * 0.12;
 
-      const px = t * 0.55 + driveL * 0.45;
-      const py = t * 0.41 - driveR * 0.45;
-      const pz = t * 0.33 + modCurve * 0.9;
+      const px = t * 0.48 + sL * 0.12;
+      const py = t * 0.36 - sR * 0.12;
+      const pz = t * 0.28 + sMod * 0.22;
 
-      updateRibbon(ribbonMain, 0.085, 3, 2, 5, px, py, pz, hCount, wMain, t, rms, 0.62);
-      updateRibbon(ribbonGhost, 0.055, 2, 3, 4, px + 0.75, py - 0.55, pz + 1.1, hCount, wGhost, t * 1.05, rms, 0.45);
+      updateRibbon(ribbonMain, 0.085, 3, 2, 5, px, py, pz, hCount, wMain, t, rms, 0.38);
+      updateRibbon(ribbonGhost, 0.055, 2, 3, 4, px + 0.75, py - 0.55, pz + 1.1, hCount, wGhost, t * 1.05, rms, 0.28);
 
-      knotGroup.scale.setScalar(1 + kick * 0.08 + bass * 0.06);
-      knotGroup.rotation.y = t * 0.22;
-      knotGroup.rotation.x = Math.sin(t * 0.18) * 0.25;
-      reticleMat.opacity = 0.12 + kick * 0.1;
+      knotGroup.scale.setScalar(1 + sKick * 0.05 + sBass * 0.04);
+      knotGroup.rotation.y = t * 0.2;
+      knotGroup.rotation.x = Math.sin(t * 0.16) * 0.22;
+      reticleMat.opacity = 0.12 + sKick * 0.08;
 
       camera.position.set(
         Math.sin(t * 0.2) * 1.4 * camEnergy,

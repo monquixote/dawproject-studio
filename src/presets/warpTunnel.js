@@ -245,13 +245,14 @@ export const warpTunnelPreset = {
       for (const p of portals) p.mat.color.copy(p.idx % 2 === 0 ? colA : colB);
     }
 
-    function update(t, { values, notes, theme: curTheme }) {
+    function update(t, { values, smooth, notes, theme: curTheme }) {
       const kick = values.kick || 0;
       const snare = values.snare || 0;
       const bass = values.bass || 0;
+      const sBass = smooth?.bass ?? bass;
       const driveL = values.driveL || 0;
       const driveR = values.driveR || 0;
-      const modCurve = values.modCurve || 0;
+      const modCurve = smooth?.modCurve ?? values.modCurve ?? 0;
       const leadList = notes.leadNotes || [];
       const chordList = notes.chordNotes || [];
       let leadEnv = 0;
@@ -382,7 +383,7 @@ export const warpTunnelPreset = {
       camera.position.set(
         Math.sin(t * 0.28) * 0.9 * camEnergy,
         Math.cos(t * 0.22) * 0.6 * camEnergy,
-        12 - kick * 0.35 * camEnergy
+        12 - sBass * 0.12 * camEnergy
       );
       camera.lookAt(Math.sin(t * 0.2) * 0.45, Math.cos(t * 0.18) * 0.32, -28);
       camera.rotation.z = (Math.sin(t * 0.2) * 0.08 + modCurve * 0.16) * camEnergy;

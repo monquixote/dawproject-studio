@@ -302,13 +302,14 @@ export const neonStagePreset = {
       sunMat.uniforms.uColorB.value.copy(colB);
     }
 
-    function update(t, { values, notes, wave, master, theme: curTheme }) {
+    function update(t, { values, smooth, notes, wave, master, theme: curTheme }) {
       const kick = values.kick || 0;
       const snare = values.snare || 0;
       const bass = values.bass || 0;
+      const sBass = smooth?.bass ?? bass;
       const driveL = values.driveL || 0;
       const driveR = values.driveR || 0;
-      const modCurve = values.modCurve || 0;
+      const modCurve = smooth?.modCurve ?? values.modCurve ?? 0;
       const chordCount = (notes.chordNotes || []).length;
       const camEnergy = curTheme?.cameraEnergy ?? 1.0;
 
@@ -319,11 +320,11 @@ export const neonStagePreset = {
       sun.scale.setScalar(1 + kick * 0.045 + bass * 0.04);
       sun.position.y = 7.2 + modCurve * 1.8;
 
-      // Camera smooth orbital sway + subtle kick breath
+      // Camera smooth orbital sway + calm bass breath (no sharp kick jolts)
       camera.position.set(
-        Math.sin(t * 0.28) * 2.1 * camEnergy,
-        3.6 + Math.cos(t * 0.22) * 0.45 * camEnergy - kick * 0.14 * camEnergy,
-        13.2 - kick * 0.35 * camEnergy - bass * 0.28 * camEnergy
+        Math.sin(t * 0.28) * 2.0 * camEnergy,
+        3.6 + Math.cos(t * 0.22) * 0.4 * camEnergy,
+        13.2 - sBass * 0.12 * camEnergy
       );
       camera.lookAt(0, 1.8, -5.0);
 

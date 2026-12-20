@@ -6,6 +6,7 @@ import { generateDemoProject } from '../src/core/demoGenerator.js';
 import { autoMapSignals } from '../src/core/autoPatch.js';
 import { createRouteScratch, evaluateRoutes, normalizeRoutes } from '../src/core/routeEvaluator.js';
 import { PRESETS } from '../src/presets/index.js';
+import { PALETTE_PRESETS } from '../src/core/palettes.js';
 
 test('demo generator + extractSignals + multi-source autoMapSignals work for all 6 presets', async () => {
   assert.equal(PRESETS.length, 6);
@@ -38,6 +39,8 @@ test('demo generator + extractSignals + multi-source autoMapSignals work for all
       if (inp.kind === 'scalar') {
         assert.ok(Number.isFinite(out.values[inp.id]), `input "${inp.id}" should yield finite scalar`);
         assert.ok(out.values[inp.id] >= 0 && out.values[inp.id] <= 1);
+        assert.ok(Number.isFinite(out.smooth[inp.id]), `input "${inp.id}" should yield finite smoothed scalar`);
+        assert.ok(out.smooth[inp.id] >= 0 && out.smooth[inp.id] <= 1);
       } else if (inp.kind === 'notes') {
         assert.ok(Array.isArray(out.notes[inp.id]));
       } else if (inp.kind === 'waveform') {
@@ -142,4 +145,15 @@ test('MIDI note motion modes modulate held notes and step arp chords determinist
   assert.ok(active0 && active1, 'arp-16 should highlight one active note per step');
   assert.notEqual(active0.k, active1.k, 'arp-16 should advance to a different chord note on the next 16th');
   assert.ok(step0.filter((n) => n.e < 0.2).length === 2, 'inactive held chord notes should keep soft ghost glow');
+});
+
+test('palette presets define valid 3-color themes', () => {
+  assert.ok(PALETTE_PRESETS.length >= 8);
+  const hexRe = /^#[0-9a-fA-F]{6}$/;
+  for (const pal of PALETTE_PRESETS) {
+    assert.ok(pal.id && pal.name);
+    assert.match(pal.accent, hexRe);
+    assert.match(pal.accent2, hexRe);
+    assert.match(pal.bg, hexRe);
+  }
 });
