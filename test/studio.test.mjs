@@ -7,7 +7,8 @@ import { autoMapSignals } from '../src/core/autoPatch.js';
 import { createRouteScratch, evaluateRoutes, normalizeRoutes } from '../src/core/routeEvaluator.js';
 import { PRESETS } from '../src/presets/index.js';
 
-test('demo generator + extractSignals + multi-source autoMapSignals work for all 3 presets', async () => {
+test('demo generator + extractSignals + multi-source autoMapSignals work for all 6 presets', async () => {
+  assert.equal(PRESETS.length, 6);
   const demo = generateDemoProject();
   assert.ok(demo.dawprojectBytes.byteLength > 1000);
   assert.ok(demo.masterWavBytes.byteLength > 10000);

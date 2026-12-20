@@ -379,7 +379,7 @@ summary:focus-visible {
 .preset-grid {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .preset-card {
@@ -388,7 +388,7 @@ summary:focus-visible {
   background: var(--panel-2);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 10px 12px;
+  padding: 8px 10px;
   color: var(--text);
   cursor: pointer;
   display: flex;
